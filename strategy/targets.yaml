@@ -1,0 +1,37 @@
+# Target allocation and rules for rebalance.py
+# Defaults come from quant_strategy_plan.md, section 4.2 / 4.3.
+# Edit freely; weights are in percent and are normalised to 100.
+
+weights:
+  us_core: 24          # US stock index        (global stock sleeve 40% → ~60% US)
+  intl_core: 16        # International index   (                       ~40% intl)
+  bonds: 20            # High-quality bonds
+  value_quality: 12    # Magic Formula picks
+  momentum: 8          # Momentum ETF
+  trend: 15            # Trend following / managed futures
+  options: 5           # Cash reserved for cash-secured puts
+
+rules:
+  single_stock_cap_pct: 5      # max % of portfolio in any one stock
+  sector_cap_pct: 25           # max % of the stock-picking sleeves in one sector
+  drift_band_pp: 5             # flag a sleeve when it is more than ±5 points off target
+  cash_buffer_pct: 1           # keep this much in cash, never invested
+  annual_gain_budget: 30000    # tax-aware mode: max net realized capital gain per year ($)
+  sell_leveraged_now: false    # true = sell leveraged/inverse ETFs now, ignoring the gain budget
+  mf_top_n: 50                 # a stock counts as "Magic Formula" if ranked in the top N…
+  mf_picks: 20                 # …and the sleeve is spread across this many names
+
+# Fund to buy for each sleeve when you don't already hold one.
+# (If you already hold a fund in the sleeve, the plan adds to your largest one.)
+funds:
+  us_core: VTI
+  intl_core: VXUS
+  bonds: BND
+  momentum: MTUM
+  trend: DBMF
+  value_quality_fallback: QVAL   # used only if no Magic Formula results file is found
+
+# Force a ticker into a sleeve, e.g.  QQQ: us_core   or   BRK-B: unaligned_stock
+# Valid sleeves: us_core, intl_core, bonds, value_quality, momentum, trend,
+#                options, cash, leveraged, unaligned_stock, other_fund
+overrides: {}

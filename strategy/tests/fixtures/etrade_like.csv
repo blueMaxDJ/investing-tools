@@ -1,0 +1,23 @@
+Account Summary
+Account,Net Account Value,Total Gain $,Total Gain %,Day's Gain Unrealized $,Day's Gain Unrealized %,Available For Withdrawal,Cash Purchasing Power
+"Individual Brokerage -9999",68434.56,0,0,0,0,1234.56,1234.56
+
+
+View Summary - All Positions
+Filters applied: 
+Symbol,Security type(s),Sort by,Sort order,
+,All,Value $,Asc,
+
+Symbol,Last Price $,Change $,Change %,Quantity,Price Paid $,Day's Gain $,Total Gain $,Total Gain %,Value $
+AAPL,200.0,0.10,0.05,100.0000,50.0,1.00,15000.0000,300.0000,20000.0000
+INTC,20.0,0.10,0.05,500.0000,40.0,1.00,-10000.0000,-50.0000,10000.0000
+TQQQ,50.0,0.10,0.05,100.0000,30.0,1.00,2000.0000,66.6667,5000.0000
+VOO,500.0,0.10,0.05,40.0000,300.0,1.00,8000.0000,66.6667,20000.0000
+BND,72.0,0.10,0.05,100.0000,75.0,1.00,-300.0000,-4.0000,7200.0000
+VMFXX,1.0,0.10,0.05,5000.0000,1.0,1.00,0.0000,0.0000,5000.0000
+CASH,,,,,,,,,1234.56,
+TOTAL,,,,,52500.00,0,0,0,68434.56,
+
+
+
+Generated at Nov 20 2026 04:00 PM ET

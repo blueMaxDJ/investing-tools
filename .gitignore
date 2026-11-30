@@ -1,0 +1,36 @@
+# ── Personal data: never commit ─────────────────────────────────────────────
+# Generated plans contain real holdings and account details
+strategy/output/
+output/
+
+# Brokerage statements and any data files, except the synthetic test fixtures
+*.csv
+*.xls
+*.xlsx
+*.xlsm
+*.pdf
+*.svg
+!strategy/tests/fixtures/*.csv
+!strategy/tests/fixtures/*.xlsx
+!strategy/tests/fixtures/*.pdf
+
+# Copyrighted book (do not redistribute)
+magic_formula/lilbook.pdf
+
+# Generated screener results (re-run magic_formula.py to create them)
+magic_formula/magic_formula_results.csv
+magic_formula/magic_formula_checkpoint.csv
+
+# Local tool / editor settings
+.claude/
+.vscode/
+.idea/
+.env
+.env.*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
