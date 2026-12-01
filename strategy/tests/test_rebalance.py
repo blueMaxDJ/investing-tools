@@ -11,7 +11,8 @@ import rebalance as rb  # noqa: E402
 
 FX = HERE / "fixtures"
 if not all((FX / f).exists() for f in
-           ("etrade_like.csv", "schwab_like.xlsx", "fidelity_like.pdf")):
+           ("etrade_like.csv", "schwab_like.xlsx", "fidelity_like.pdf",
+            "morgan_stanley_like.pdf")):
     subprocess.run([sys.executable, str(HERE / "make_fixtures.py")], check=True,
                    capture_output=True)
 
@@ -56,12 +57,30 @@ def test_fidelity_pdf():
 
 def _classified():
     sts = []
-    for f in ("etrade_like.csv", "schwab_like.xlsx", "fidelity_like.pdf"):
+    for f in ("etrade_like.csv", "schwab_like.xlsx", "fidelity_like.pdf",
+            "morgan_stanley_like.pdf"):
         sts += rb.parse_statement(FX / f)
     hs = [h for s in sts for h in s.holdings]
     cfg = rb.yaml.safe_load(rb.DEFAULT_TARGETS.read_text())
     rb.classify(hs, cfg, None, {}, {}, {})
     return hs, cfg
+
+
+def test_morgan_stanley_pdf():
+    [s] = rb.parse_statement(FX / "morgan_stanley_like.pdf")
+    assert s.reconciled, (s.parsed_total, s.stated_total)
+    assert s.account == "Self-Directed Brokerage Account …6789", s.account
+    assert "SAMPLE" not in s.account and not s.tax_advantaged
+    assert s.as_of == "2026-10-31"
+    h = by_sym(s.holdings)
+    assert set(h) == {"CASH", "EXA", "SMPL", "VOO", "ABUF"}, set(h)
+    exa = h["EXA"]                                   # Purchases + Reinvestments → Total
+    assert (exa.qty, exa.price, exa.value, exa.cost) == (102, 50, 5100, 3080)
+    assert (h["VOO"].value, h["VOO"].cost) == (6000, 5000)   # lot without a Total line
+    assert h["ABUF"].is_fund and not h["SMPL"].is_fund
+    rb.classify(s.holdings, {"overrides": {}}, None, {}, {}, {})
+    assert h["ABUF"].sleeve == "other_fund" and h["SMPL"].sleeve == "unaligned_stock"
+    assert h["VOO"].sleeve == "us_core" and h["CASH"].sleeve == "cash"
 
 
 def test_classification():

@@ -183,6 +183,7 @@ class Holding:
     split: dict = field(default_factory=dict)   # sleeve → fraction (blended funds)
     sector: str = "Unknown"
     notes: list = field(default_factory=list)
+    is_fund: bool = False          # statement lists it under a funds section
 
     @property
     def gain(self) -> float | None:
@@ -317,7 +318,124 @@ def _find_date(text: str, path: Path) -> tuple[str, bool]:
     return datetime.fromtimestamp(path.stat().st_mtime).date().isoformat(), True
 
 
+# ── Morgan Stanley / E*TRADE "Client Statement" PDFs ─────────────────────────
+# Positions are text lines, not a table:
+#   SAMPLE INDUSTRIES INC (SMPL) 40.000 25.000 1,200.00 1,000.00 (200.00) — —
+#   EXAMPLE CORP CL A (EXA) Purchases 100.000 $50.000 $3,000.00 $5,000.00 $2,000.00
+#   Reinvestments 2.000 80.00 100.00 20.00
+#   Total 102.000 3,080.00 5,100.00 2,020.00 50.00 0.98
+_N = r"(?:\(?\$?-?[\d,]*\.?\d+\)?|—|--)"
+MS_HDR = re.compile(r"Security Description\s+Quantity\s+Share Price\s+Total Cost\s+Market Value", re.I)
+MS_POS = re.compile(rf"^(?P<name>.+?)\s\((?P<sym>[A-Z][A-Z0-9.\-]{{0,9}})\)\s+"
+                    rf"(?:(?P<kind>Purchases)\s+)?(?P<nums>{_N}(?:\s+{_N})*)\s*$")
+MS_LOT = re.compile(rf"^(?P<kind>Purchases|Reinvestments|Total)\s+(?P<nums>{_N}(?:\s+{_N})*)\s*$")
+MS_ACCT = re.compile(r"Account (?:Summary|Detail)\s+(\d{3}-\d{6}-\d{3})")
+MS_TYPE = re.compile(r"([A-Za-z\-]+(?: [A-Za-z\-()]+){0,3} Account)\b")
+MS_CASH = re.compile(rf"^CASH, BDP, AND MMFs\s+[\d.]+%\s+(?P<v>{_N})")
+MS_TOTAL = re.compile(rf"^TOTAL VALUE\s+100(?:\.00)?%\s+{_N}\s+(?P<v>{_N})")
+MS_DATE = re.compile(r"Ending Total Value \(as of (\d{1,2}/\d{1,2}/\d{2,4})\)")
+
+
+def _parse_ms_pdf(path: Path) -> list[Statement] | None:
+    import pdfplumber
+    with pdfplumber.open(path) as pdf:
+        pages = [p.extract_text() or "" for p in pdf.pages]
+    text = "\n".join(pages)
+    if not MS_HDR.search(text):
+        return None
+    m = MS_DATE.search(text)
+    d = pd.to_datetime(m.group(1), format="%m/%d/%y", errors="coerce") if m else None
+    as_of, is_file_date = (d.date().isoformat(), False) if d is not None and pd.notna(d) \
+        else _find_date(text, path)
+
+    accts: dict[str, dict] = {}      # account number → {label, holdings, total}
+    cur = None
+    pending = None                   # (name, sym, price, nums) waiting for its "Total" line
+    in_funds = False                 # inside an ETF / mutual-fund section
+
+    def flush():                     # a "Purchases" lot that never got a "Total" line
+        nonlocal pending
+        if pending and cur is not None and len(pending[3]) >= 4:
+            name, sym, _, n = pending
+            cur["holdings"].append(Holding(cur["label"], False, sym, name,
+                                           n[0], n[1], n[3], n[2], is_fund=in_funds))
+        pending = None
+
+    for line in text.splitlines():
+        line = line.strip()
+        if re.fullmatch(r"(COMMON |PREFERRED )?STOCKS", line):
+            flush(); in_funds = False
+            continue
+        if re.fullmatch(r"(EXCHANGE-TRADED.*FUNDS|MUTUAL FUNDS.*|CLOSED-END FUNDS)", line):
+            flush(); in_funds = True
+            continue
+        am = MS_ACCT.search(line)
+        if am:
+            num = am.group(1)
+            if num not in accts:
+                kind = next((t.group(1) for t in MS_TYPE.finditer(text[:text.find(num)])
+                             if re.search(r"brokerage|ira|roth|401|retirement|trust|joint|"
+                                          r"individual|custodial", t.group(1), re.I)),
+                            "Brokerage Account")
+                kind = re.sub(r"^(Statement|Client)\s+", "", kind)
+                last4 = re.sub(r"\D", "", num)[-4:]
+                accts[num] = {"label": f"{kind} …{last4}",
+                              "holdings": [], "total": None}
+            cur = accts[num]
+            continue
+        if cur is None:
+            continue
+        if (cm := MS_CASH.match(line)):
+            flush()
+            v = _num(cm.group("v"))
+            if v:
+                cur["holdings"].append(Holding(cur["label"], False, "CASH",
+                                               "Cash, bank deposits, money market", None, None, v, None))
+            continue
+        if (tm := MS_TOTAL.match(line)):
+            flush()
+            cur["total"] = _num(tm.group("v"))
+            continue
+        if (pm := MS_POS.match(line)):
+            flush()
+            n = [_num(x) for x in pm.group("nums").split()]
+            name, sym = pm.group("name").strip(), pm.group("sym")
+            if pm.group("kind"):                     # multi-lot: wait for "Total"
+                pending = (name, sym, n[1] if len(n) > 1 else None, n)
+            elif len(n) >= 4:                        # qty price cost value [gain …]
+                cur["holdings"].append(Holding(cur["label"], False, sym, name,
+                                               n[0], n[1], n[3], n[2], is_fund=in_funds))
+                pending = None
+            continue
+        if (lm := MS_LOT.match(line)) and pending:
+            if lm.group("kind") == "Total":
+                n = [_num(x) for x in lm.group("nums").split()]
+                name, sym, price, _ = pending
+                if len(n) >= 3:                      # qty cost value [gain income yield]
+                    cur["holdings"].append(Holding(cur["label"], False, sym, name,
+                                                   n[0], price, n[2], n[1], is_fund=in_funds))
+                pending = None
+            continue
+        if pending and line.startswith(("Rating:", "Next Dividend", "Asset Class")):
+            flush()
+
+    flush()
+    out = []
+    for a in accts.values():
+        if a["holdings"]:
+            tax = bool(TAX_ADV_RE.search(a["label"]))
+            for h in a["holdings"]:
+                h.tax_advantaged = tax
+            out.append(Statement(path, a["label"], tax, a["holdings"], a["total"],
+                                 as_of, is_file_date))
+    return out
+
+
 def parse_statement(path: Path) -> list[Statement]:
+    if path.suffix.lower() == ".pdf":
+        ms = _parse_ms_pdf(path)
+        if ms is not None:
+            return ms
     rows, text = _rows_from_file(path)
     as_of, is_file_date = _find_date(text, path)
     default_account = _find_account(rows, path.stem)
@@ -450,7 +568,7 @@ def classify(holdings, cfg, mf_top, mf_sectors, mf_flags, lookup_info):
             if h.sleeve == "other_fund":
                 h.notes.append(f"fund category '{info.get('category')}' not mapped. "
                                f"Add an override in targets.yaml")
-        elif FUND_WORDS.search(d) and not info.get("quoteType"):
+        elif (FUND_WORDS.search(d) or h.is_fund) and not info.get("quoteType"):
             h.sleeve = "other_fund"
             h.notes.append("looks like a fund. Add an override in targets.yaml, "
                            "or run with --lookup")

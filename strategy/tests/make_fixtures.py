@@ -79,4 +79,46 @@ tbl = [
 doc.build([Paragraph("Individual - TOD X12345678", ss["Heading2"]),
            Paragraph("Positions as of Nov 25, 2026", ss["Normal"]),
            Spacer(1, 12), Table(tbl)])
+
+# ── 4. Morgan Stanley / E*TRADE "Client Statement" PDF (text lines, no table) ─
+from reportlab.pdfgen import canvas
+
+pages = [[
+    "CLIENT STATEMENT For the Period October 1-31, 2026",
+    "STATEMENT FOR: Beginning Total Value (as of 10/1/26) $14,000.00",
+    "JANE Q SAMPLE Ending Total Value (as of 10/31/26) $15,100.00",
+    "Self-Directed Brokerage Account JANE Q SAMPLE",
+    "Account Detail 999-123456-789",
+    "CASH, BANK DEPOSIT PROGRAM AND MONEY MARKET FUNDS",
+    "CASH, BDP, AND MMFs 6.62% $1,000.00 —",
+    "STOCKS",
+    "COMMON STOCKS",
+    "Security Description Quantity Share Price Total Cost Market Value Gain/(Loss) Est Ann Income Yield %",
+    "EXAMPLE CORP CL A (EXA) Purchases 100.000 $50.000 $3,000.00 $5,000.00 $2,000.00",
+    "Reinvestments 2.000 80.00 100.00 20.00",
+    "Total 102.000 3,080.00 5,100.00 2,020.00 50.00 0.98",
+    "Rating: Morningstar: 1; Asset Class: Equities",
+    "SAMPLE INDUSTRIES INC (SMPL) 40.000 25.000 1,200.00 1,000.00 (200.00) — —",
+    "Asset Class: Equities",
+], [
+    "CLIENT STATEMENT For the Period October 1-31, 2026 Page 2 of 2",
+    "Self-Directed Brokerage Account JANE Q SAMPLE",
+    "Account Detail 999-123456-789",
+    "EXCHANGE-TRADED & CLOSED-END FUNDS",
+    "Security Description Quantity Share Price Total Cost Market Value Gain/(Loss) Est Ann Income Yield %",
+    "VANGUARD S&P 500 ETF (VOO) Purchases 10.000 $600.000 $5,000.00 $6,000.00 $1,000.00",
+    "Next Dividend Payable 12/2026; Asset Class: Equities",
+    "ACME BUFFER STRATEGY (ABUF) 100.000 20.000 2,100.00 2,000.00 (100.00) — —",
+    "Asset Class: Alt",
+    "TOTAL VALUE 100.00% $11,380.00 $15,100.00 $3,720.00 $50.00 0.33%",
+]]
+c = canvas.Canvas(str(OUT / "morgan_stanley_like.pdf"), pagesize=landscape(letter))
+c.setFont("Helvetica", 8)
+for lines in pages:
+    y = 570
+    for line in lines:
+        c.drawString(30, y, line)
+        y -= 14
+    c.showPage()
+c.save()
 print("fixtures written to", OUT)
