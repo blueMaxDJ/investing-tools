@@ -83,6 +83,21 @@ def test_morgan_stanley_pdf():
     assert h["VOO"].sleeve == "us_core" and h["CASH"].sleeve == "cash"
 
 
+def test_overlay_funds_never_receive_new_money():
+    H = rb.Holding
+    hs = [H("A", False, "QQQI", "NASDAQ-100 HIGH INC ETF", 100, 50, 5000, 5000),
+          H("A", False, "VOO", "VANGUARD S&P 500 ETF", 1, 600, 600, 600),
+          H("A", False, "CASH", "cash", None, None, 50000, None),
+          H("A", False, "MLPA", "GLOBAL X MLP ETF", 10, 50, 500, 400)]
+    cfg = {"overrides": {}, "funds": {"us_core": "VTI"},
+           "weights": {"us_core": 100}, "rules": {"single_stock_cap_pct": 5,
+           "cash_buffer_pct": 1, "annual_gain_budget": 0, "mf_picks": 20}}
+    rb.classify(hs, cfg, None, {}, {}, {})
+    assert hs[0].sleeve == "us_core" and hs[3].sleeve == "other_fund"
+    plan = rb.build_plan(hs, cfg, None, "tax-aware", 0)
+    assert [b.symbol for b in plan["buys"]] == ["VOO"], plan["buys"]
+
+
 def test_classification():
     hs, _ = _classified()
     h = by_sym(hs)

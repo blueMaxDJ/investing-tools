@@ -57,7 +57,7 @@ SLEEVE_LABEL = {
     "cash": "Cash",
     "leveraged": "Leveraged / inverse ETFs",
     "unaligned_stock": "Single stocks (not in strategy)",
-    "other_fund": "Other funds (unmapped)",
+    "other_fund": "Other funds (not in strategy)",
 }
 
 # ── built-in ticker knowledge ─────────────────────────────────────────────────
@@ -88,6 +88,23 @@ _reg("leveraged", "TQQQ SQQQ UPRO SPXU SPXL SPXS SSO SDS SH PSQ QLD QID SOXL SOX
                   "TECL TECS FAS FAZ TNA TZA ERX ERY LABU LABD TMF TMV UVXY SVXY "
                   "NUGT DUST UDOW SDOW URTY SRTY NVDL NVDX TSLL TSLQ CONL MSTU "
                   "FNGU FNGD BITX UCO SCO BOIL KOLD YINN YANG")
+# US stock ETFs with an options overlay: monthly buffer funds and covered-call income funds.
+# Their market exposure is US large-cap, so they count toward the US index sleeve.
+# New money goes to plain index funds, never to these (they cap upside).
+OVERLAY = set(f"{p}{m}" for p in ("P", "B", "U", "E")
+              for m in ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"))
+OVERLAY |= set("BUFR BUFD BALT JEPI JEPQ QYLD XYLD RYLD SPYI QQQI DIVO SVOL "
+               "GPIX GPIQ BALI QDTE XDTE ISPY JPEI KNG".split())
+_reg("us_core", " ".join(sorted(OVERLAY)))
+# Sector, thematic and alternative-income funds: real funds, but no sleeve in the
+# strategy. Listed so the report says so plainly instead of asking for an override.
+OTHER_FUNDS = set(
+    "AMLP MLPA MLPX EMLP AMZA AGIX ARKK ARKW ARKG ARKQ BOTZ ROBO AIQ CHAT SMH SOXX "
+    "XLK XLF XLE XLV XLY XLP XLI XLB XLU XLRE XLC VGT VHT VDE VNQ IBB XBI KRE GDX GLD "
+    "IAU SLV USO UNG BITO IBIT FBTC ETHA GBTC MAIN ARCC PDI PTY UTG".split())
+for _t in OTHER_FUNDS:
+    KNOWN[_t] = "other_fund"
 KNOWN["VT"] = {"us_core": 0.62, "intl_core": 0.38}
 KNOWN["VTWAX"] = {"us_core": 0.62, "intl_core": 0.38}
 KNOWN["ACWI"] = {"us_core": 0.63, "intl_core": 0.37}
@@ -841,7 +858,8 @@ def build_plan(holdings, cfg, mf_top, mode: str, add_cash: float):
                 buy(funds.get("value_quality_fallback", "QVAL"), sl, amt,
                     "no Magic Formula results found → value ETF")
             continue
-        existing = [h for h in holdings if h.sleeve == sl and not h.symbol == "CASH"]
+        existing = [h for h in holdings if h.sleeve == sl and h.symbol != "CASH"
+                    and h.symbol not in OVERLAY and len(h.split) == 1]
         sym = max(existing, key=lambda h: h.value).symbol if existing else funds.get(sl)
         buy(sym, sl, amt, f"fill {SLEEVE_LABEL[sl]}")
 
@@ -900,7 +918,10 @@ def rule_checks(holdings, cfg, total):
         if h.sleeve == "leveraged":
             out.append(f"**{h.symbol}** is a leveraged/inverse ETF "
                        f"(${h.value:,.0f}). Volatility drag erodes it over time")
-        if h.sleeve == "other_fund":
+        if h.sleeve == "other_fund" and h.symbol in OTHER_FUNDS:
+            out.append(f"**{h.symbol}** ({h.desc[:40]}) is a sector/thematic/income fund "
+                       f"with no sleeve in the strategy")
+        elif h.sleeve == "other_fund":
             out.append(f"**{h.symbol}** ({h.desc[:40]}) is an unmapped fund. "
                        f"Add it to `overrides` in targets.yaml")
     return out
