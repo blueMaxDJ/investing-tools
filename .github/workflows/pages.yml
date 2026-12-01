@@ -1,0 +1,90 @@
+# Builds the website (web/ + strategy/rebalance.py + guides) and publishes it to GitHub Pages.
+# Weekly, it also re-runs the Magic Formula screener and publishes the slim ranking
+# (rank, ticker, company, sector, flag). If the screener fails or is throttled,
+# the previously published ranking is kept.
+name: Website
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * 0"          # Sundays 07:17 UTC
+  workflow_dispatch:
+    inputs:
+      run_screener:
+        description: "Re-run the Magic Formula screener (takes 30-90 min)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Magic Formula screener
+        if: github.event_name == 'schedule' || inputs.run_screener
+        continue-on-error: true
+        timeout-minutes: 120
+        working-directory: magic_formula
+        env:
+          # SEC asks for a contact. Set a repository secret SEC_CONTACT to use your own;
+          # otherwise the public repository URL is sent.
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT || format('https://github.com/{0}', github.repository) }}
+        run: python magic_formula.py --top 10
+
+      - name: Export ranking, or keep the published one
+        run: |
+          if [ -f magic_formula/magic_formula_results.csv ] && \
+             python web/export_mf.py magic_formula/magic_formula_results.csv data/; then
+            echo "Publishing fresh ranking"
+          else
+            base="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+            mkdir -p data
+            if curl -fsSL "$base/data/mf_ranks.csv" -o data/mf_ranks.csv && \
+               curl -fsSL "$base/data/mf_meta.json" -o data/mf_meta.json; then
+              echo "Kept the previously published ranking"
+            else
+              rm -rf data
+              echo "No ranking available yet (the rebalancer falls back to a value ETF)"
+            fi
+          fi
+
+      - name: Run tests
+        run: python strategy/tests/test_rebalance.py
+
+      - name: Build site
+        run: web/build.sh
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

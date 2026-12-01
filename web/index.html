@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Privacy: the browser only lets this page talk to itself, the Pyodide CDN and PyPI.
+     Statement files are read locally and can't be sent anywhere else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org; style-src 'self'; img-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Portfolio Rebalancer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>investing-tools</h1>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="rebalance" aria-selected="true">Rebalancer</button>
+      <button role="tab" data-tab="mf" aria-selected="false">Magic Formula</button>
+      <button role="tab" data-tab="guides" aria-selected="false">Guides</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- ── Rebalancer ─────────────────────────────────────────────── -->
+  <section id="tab-rebalance" class="tab">
+    <p class="privacy">🔒 Runs entirely in your browser. Your statements are <strong>never uploaded</strong>: there is no server, and the page is locked so it can't send your data anywhere.</p>
+
+    <div class="card">
+      <h2><span class="step">1</span> Add your statements</h2>
+      <label id="drop" class="drop" tabindex="0">
+        <input id="files" type="file" multiple accept=".csv,.txt,.xlsx,.xlsm,.xls,.pdf" hidden>
+        <strong>Drop CSV, Excel or PDF position statements here</strong>
+        <span>or click to choose files. Add one file per account.</span>
+      </label>
+      <ul id="file-list" class="file-list"></ul>
+      <p class="hint">Tip: CSV exports from your broker's “Positions” page are the most reliable. <button id="try-sample" class="link">Try with sample statements</button></p>
+    </div>
+
+    <div class="card">
+      <h2><span class="step">2</span> Settings</h2>
+      <div class="row">
+        <label>Mode
+          <select id="mode">
+            <option value="tax-aware">Tax-aware (limit taxable gains)</option>
+            <option value="full">Full (rebalance now, ignore taxes)</option>
+          </select>
+        </label>
+        <label>New cash to add ($)
+          <input id="add-cash" type="number" min="0" step="100" value="0">
+        </label>
+      </div>
+      <details id="targets">
+        <summary>Target allocation and rules</summary>
+        <div id="targets-form" class="targets-form"><p class="muted">Loading…</p></div>
+        <div class="row actions">
+          <button id="reset-targets" class="secondary">Reset to defaults</button>
+          <button id="download-targets" class="secondary">Download targets.yaml</button>
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2><span class="step">3</span> Build the plan</h2>
+      <div class="row center">
+        <button id="run" class="primary" disabled>Build plan</button>
+        <span id="status" class="status">Starting Python engine… (first visit takes ~15 seconds)</span>
+      </div>
+    </div>
+
+    <div id="result" hidden>
+      <div id="tiles" class="tiles"></div>
+      <div class="row actions">
+        <button id="dl-plan" class="secondary">Download plan (.md)</button>
+        <button id="dl-trades" class="secondary">Download trades (.csv)</button>
+        <button id="print" class="secondary">Print</button>
+      </div>
+      <p class="hint">Where the report mentions <code>--lookup</code> or <code>--refresh-prices</code>, those options work only in the command-line version. Here the plan uses the prices in your statement.</p>
+      <article id="report" class="report"></article>
+    </div>
+  </section>
+
+  <!-- ── Magic Formula ──────────────────────────────────────────── -->
+  <section id="tab-mf" class="tab" hidden>
+    <div class="card">
+      <h2>Magic Formula ranking</h2>
+      <p>Joel Greenblatt's screen: rank ~3,000 US stocks by <em>return on capital</em> and <em>earnings yield</em>, add the two ranks, buy the best combined scores. Financials, utilities and real estate are excluded. The rebalancer uses the top 50 (without a flag) for the value + quality sleeve.</p>
+      <p id="mf-meta" class="muted">Loading…</p>
+      <p class="hint"><strong>ONE-OFF?</strong> means one quarter made up most of the year's earnings. Check it by hand before buying.</p>
+      <div class="table-wrap"><table id="mf-table" class="data"></table></div>
+    </div>
+  </section>
+
+  <!-- ── Guides ─────────────────────────────────────────────────── -->
+  <section id="tab-guides" class="tab" hidden>
+    <div class="guides">
+      <a class="card guide" href="guide.html?doc=quant_strategy_plan">
+        <h2>The strategy</h2>
+        <p>A maths-first plan: volatility drag, Kelly sizing, diversification and the core/satellite allocation this rebalancer targets.</p>
+      </a>
+      <a class="card guide" href="guide.html?doc=options_strategies">
+        <h2>Options explained</h2>
+        <p>Calls, puts, covered calls, cash-secured puts, spreads, in simple technical English.</p>
+      </a>
+      <a class="card guide" href="guide.html?doc=options_framework">
+        <h2>Options framework</h2>
+        <p>A 7-step process and checklist for selling covered calls and cash-secured puts.</p>
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>For education only. <strong>Not financial, investment or tax advice.</strong> Check every trade before placing it.
+  · <a href="https://github.com/blueMaxDJ/investing-tools">Source on GitHub</a> (MIT)</p>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

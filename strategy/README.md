@@ -4,6 +4,8 @@
 
 ## Quick start
 
+No install needed: use the browser version at **https://bluemaxdj.github.io/investing-tools/**. It runs this same script locally in your browser. The command line adds `--refresh-prices` and `--lookup`.
+
 ```bash
 cd strategy
 python rebalance.py statement.csv                                      # one account
