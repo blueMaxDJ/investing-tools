@@ -69,7 +69,9 @@ jobs:
           fi
 
       - name: Run tests
-        run: python strategy/tests/test_rebalance.py
+        run: |
+          python strategy/tests/test_rebalance.py
+          python portfolio/tests/test_tracker.py
 
       - name: Build site
         run: web/build.sh

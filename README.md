@@ -6,6 +6,7 @@ Personal-finance tools that run **entirely on your own computer**. Your statemen
 |---|---|
 | [`magic_formula/`](magic_formula/) | Screener for Joel Greenblatt's *Magic Formula* (high return on capital + high earnings yield) across ~3,000 US stocks |
 | [`strategy/`](strategy/) | A maths-first investment strategy ([`quant_strategy_plan.md`](strategy/quant_strategy_plan.md)) and `rebalance.py`, which reads your brokerage statements (CSV / Excel / PDF) and builds a tax-aware plan to align your portfolio with it |
+| [`portfolio/`](portfolio/) | Tracker for all your accounts (401k, IRA, Roth, brokerage): sync statements, re-price daily, health check, local dashboard, optional daily Telegram/email |
 | [`options/`](options/) | Plain-English guides: [how option strategies work](options/options_strategies.md) and [a framework for covered calls and cash-secured puts](options/options_framework.md) |
 
 ## Use it in your browser
