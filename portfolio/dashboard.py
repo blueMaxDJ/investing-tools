@@ -49,7 +49,7 @@ th{color:var(--muted);font-weight:500;font-size:12.5px}td.n,th.n{text-align:righ
 #chart{width:100%;height:260px;display:block}.legend{font-size:12.5px;color:var(--muted)}
 .legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 5px 0 10px}
 #tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font-size:12.5px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.15)}
-select{font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
+select{max-width:100%;min-width:0;font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
 .foot{color:var(--muted);font-size:12.5px;margin-top:18px}
 </style></head><body><div class="wrap">
 <h1>Portfolio · <span id="day"></span></h1>
