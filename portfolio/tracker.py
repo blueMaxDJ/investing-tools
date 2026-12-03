@@ -240,6 +240,7 @@ def price_positions(snap: dict, cfg: dict, prices: pd.DataFrame | None = None):
         prices = market.price_history(sorted(syms | {"SPY"}), "1y")
     last = prices.ffill().iloc[-1] if len(prices) else pd.Series(dtype=float)
     prev = prices.ffill().iloc[-2] if len(prices) > 1 else last
+    splits = prices.attrs.get("splits", {})
 
     positions, unpriced = [], []
     for a in accts.values():
@@ -248,10 +249,21 @@ def price_positions(snap: dict, cfg: dict, prices: pd.DataFrame | None = None):
                      account_type=_acct_type(a, cfg), institution=a["institution"])
             s = h["symbol"]
             if _priceable(h) and pd.notna(last.get(s)):
+                # stock splits since the statement date multiply the share count
+                f = math.prod(r for d, r in splits.get(s, {}).items() if d > a["as_of"])
+                p["qty"] = h["qty"] * f
+                if f != 1:
+                    p["note"] = f"{f:g}-for-1 split since statement ({h['qty']:g} → {p['qty']:g} sh)"
                 p["price_now"] = float(last[s])
-                p["value_now"] = h["qty"] * p["price_now"]
-                p["day_change"] = h["qty"] * (float(last[s]) - float(prev[s]))
+                p["value_now"] = p["qty"] * p["price_now"]
+                p["day_change"] = p["qty"] * (float(last[s]) - float(prev[s]))
                 p["priced"] = "market"
+                # sanity: market price on the statement date should match the statement
+                on = prices[s][:pd.Timestamp(a["as_of"])].dropna()
+                if h.get("price") and len(on) and on.index[-1] >= pd.Timestamp(a["as_of"]) - pd.Timedelta(days=5):
+                    gap = float(on.iloc[-1]) * f / h["price"] - 1
+                    if abs(gap) > 0.25:
+                        p["mismatch"] = gap
             elif (px := _proxy_for(h, proxies)) and px in prices:
                 col = prices[px].ffill()
                 base = col[:pd.Timestamp(a["as_of"])]

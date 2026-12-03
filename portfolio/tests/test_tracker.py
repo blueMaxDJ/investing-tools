@@ -78,6 +78,22 @@ def test_merge_keeps_other_accounts_and_proxy():
     assert z["priced"] == "proxy VOO" and z["value"] > 2000 and z["day_change"] > 0
 
 
+def test_split_after_statement_and_price_mismatch():
+    tracker.sync([FX / "etrade_like.csv"])                  # as of 2026-11-20: AAPL 100 sh @ $200
+    prices = fake_prices(["AAPL", "INTC", "VOO", "BND", "TQQQ", "SPY"])
+    prices["AAPL"] = 50.0      # 4-for-1 split on Nov 24; like Yahoo, history is split-adjusted
+    prices["INTC"] = 5.0                                      # far from the statement's $20
+    prices.attrs["splits"] = {"AAPL": {"2026-11-24": 4.0, "2026-01-05": 2.0}}
+    rep = tracker.update(notify=False, prices=prices)
+    aapl = next(p for p in rep["positions"] if p["symbol"] == "AAPL")
+    assert aapl["qty"] == 400 and abs(aapl["value"] - 20000) < 0.01, aapl   # old split ignored
+    assert "split" in aapl["note"]
+    titles = " ".join(c["title"] for c in rep["checks"])
+    assert "stock split" in titles and "don't match the statement" in titles, titles
+    detail = next(c["detail"] for c in rep["checks"] if "don't match" in c["title"])
+    assert "INTC" in detail and "AAPL" not in detail, detail
+
+
 def test_account_types():
     assert tracker.account_type("Roth IRA ...4321") == "roth"
     assert tracker.account_type("401(K) PLAN") == "tax_deferred"

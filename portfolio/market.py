@@ -33,15 +33,26 @@ def price_history(symbols, period: str = "1y") -> pd.DataFrame:
     import yfinance as yf
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         raw = yf.download([_yf(s) for s in syms], period=period, interval="1d",
-                          auto_adjust=True, progress=False, threads=True)
+                          auto_adjust=True, actions=True, progress=False, threads=True)
     if raw is None or raw.empty:
         return pd.DataFrame()
-    df = raw["Close"]
-    if isinstance(df, pd.Series):
-        df = df.to_frame(_yf(syms[0]))
-    df = df.rename(columns={_yf(s): s for s in syms})
-    df.index = pd.to_datetime(df.index).tz_localize(None).normalize()
-    return df.dropna(axis=1, how="all").dropna(how="all")
+
+    def field(name):
+        f = raw[name]
+        if isinstance(f, pd.Series):
+            f = f.to_frame(_yf(syms[0]))
+        f = f.rename(columns={_yf(s): s for s in syms})
+        f.index = pd.to_datetime(f.index).tz_localize(None).normalize()
+        return f
+
+    df = field("Close").dropna(axis=1, how="all").dropna(how="all")
+    # Prices are split-adjusted; statements' share counts are not. Keep the
+    # splits so quantities can be brought up to date.
+    if "Stock Splits" in raw:
+        sp = field("Stock Splits").fillna(0)
+        df.attrs["splits"] = {s: {d.date().isoformat(): float(r) for d, r in sp[s].items() if r}
+                              for s in sp.columns if (sp[s] > 0).any()}
+    return df
 
 
 def info(symbols, cache_path: Path) -> dict[str, dict]:

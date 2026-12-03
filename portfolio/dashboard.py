@@ -134,7 +134,7 @@ $("#acctsel").innerHTML = `<option value="">All accounts</option>` + accts.map(a
 function posTable() {
   const f = $("#acctsel").value, rows = R.positions.filter(p => !f || p.account === f);
   $("#pos").innerHTML = `<tr><th>Symbol</th><th>Description</th><th>Account</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Value</th><th class="n">Today</th><th class="n">Gain</th><th>Priced from</th></tr>` +
-   rows.map(p => `<tr><td><b>${esc(p.symbol)}</b></td><td>${esc(p.desc.slice(0, 34))}</td><td>${esc(p.account)}</td>
+   rows.map(p => `<tr><td><b>${esc(p.symbol)}</b>${p.note ? ` <span title="${esc(p.note)}">✂️</span>` : ""}</td><td>${esc(p.desc.slice(0, 34))}</td><td>${esc(p.account)}</td>
     <td class="n">${p.qty != null ? (+p.qty).toLocaleString("en-US", {maximumFractionDigits: 3}) : ""}</td>
     <td class="n">${p.price != null ? "$" + (+p.price).toFixed(2) : ""}</td><td class="n">${m(p.value)}</td>
     <td class="n ${cls(p.day_change)}">${p.day_change ? (p.day_change >= 0 ? "+" : "") + m(p.day_change) : ""}</td>

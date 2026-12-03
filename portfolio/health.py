@@ -249,6 +249,15 @@ def analyze(snap, positions, unpriced, series: pd.Series, spy: pd.Series | None,
     if any(a["reconciled"] is False for a in accounts.values()):
         add("Data", "alert", "A statement didn't add up to its own total",
             ", ".join(a["name"] for a in accounts.values() if a["reconciled"] is False))
+    splits = [p for p in positions if p.get("note", "").startswith(tuple("0123456789"))]
+    if splits:
+        add("Data", "tip", f"Adjusted for {len(splits)} stock split(s) since your statements",
+            "; ".join(f"{p['symbol']}: {p['note']}" for p in splits))
+    mism = [p for p in positions if p.get("mismatch") is not None]
+    if mism:
+        add("Data", "alert", f"{len(mism)} holding(s) don't match the statement's price",
+            ", ".join(f"{p['symbol']} ({p['mismatch']:+.0%})" for p in mism) +
+            ". Wrong ticker, or a corporate action? Check before relying on these values.")
     if unpriced:
         add("Data", "warn", f"{len(unpriced)} holding(s) not priced daily",
             ", ".join(p["symbol"] for p in unpriced[:8]) +
@@ -287,7 +296,8 @@ def analyze(snap, positions, unpriced, series: pd.Series, spy: pd.Series | None,
         "positions": [dict(account=p["account_name"], symbol=p["symbol"], desc=p["desc"],
                            qty=p.get("qty"), price=p.get("price_now") or p.get("price"),
                            value=p["value_now"], day_change=p["day_change"],
-                           cost=p.get("cost"), priced=p["priced"], sleeve=p["sleeve"])
+                           cost=p.get("cost"), priced=p["priced"], sleeve=p["sleeve"],
+                           note=p.get("note", ""))
                       for p in sorted(positions, key=lambda p: -p["value_now"])],
     }
 
