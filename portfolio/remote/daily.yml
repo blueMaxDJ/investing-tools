@@ -11,8 +11,15 @@
 name: Portfolio
 
 on:
+  # Weekdays at 6:25 am and 2:00 pm Pacific time (before the open, after the close).
+  # GitHub cron is in UTC and ignores daylight saving, so each time is listed for
+  # both PST (UTC-8) and PDT (UTC-7); the "when" job keeps only the one that matches
+  # today's Pacific offset. GitHub may start scheduled runs a few minutes late.
   schedule:
-    - cron: "30 21 * * 1-5"      # weekdays 21:30 UTC, after the US close (may start late)
+    - cron: "25 14 * * 1-5"      # 6:25 am PST
+    - cron: "25 13 * * 1-5"      # 6:25 am PDT
+    - cron: "0 22 * * 1-5"       # 2:00 pm PST
+    - cron: "0 21 * * 1-5"       # 2:00 pm PDT
   push:
     branches: [main]
     paths: ["inbox/**"]          # new holdings uploaded from the web page or remote-send
@@ -32,7 +39,26 @@ env:
   TOOLS_REF: __TOOLS_REF__
 
 jobs:
+  when:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          if [ -z "$CRON" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          read -r min hour _ <<< "$CRON"
+          off=$(TZ=America/Los_Angeles date +%z)          # -0800 (PST) or -0700 (PDT)
+          local=$(( (10#$hour + 10#${off:0:3} + 24) % 24 ))
+          if [ "$local" = 6 ] || [ "$local" = 14 ]; then run=true; else run=false; fi
+          echo "cron $CRON → $local:$min Pacific (UTC$off): run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   update:
+    needs: when
+    if: needs.when.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
