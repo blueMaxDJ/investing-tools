@@ -247,6 +247,76 @@ def test_vault_and_inbox():
     assert env["alg"] == vault.ALG and vault.decrypt(priv, json.dumps(env).encode()) == b"hello"
 
 
+def test_remote_setup_rerun_keeps_repo_history_and_local_edits():
+    """Re-running remote-setup on an existing repo (stale local copy): pulls first,
+    keeps the job's newer history, keeps local config edits and the edited workflow,
+    and refuses to run without the existing key. GitHub is faked with a bare repo."""
+    import subprocess
+    import vault
+    tmp = Path(tempfile.mkdtemp())
+    bare = tmp / "bare.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    fakebin = tmp / "bin"
+    fakebin.mkdir()
+    (fakebin / "gh").write_text(f"""#!/bin/sh
+case "$1 $2" in
+  "repo view") echo PRIVATE ;;
+  "repo clone") git clone -q {bare} "$4" ;;
+  *) cat >/dev/null 2>&1 || true ;;
+esac
+""")
+    os.chmod(fakebin / "gh", 0o755)
+    os.environ["PATH"] = f"{fakebin}:{os.environ['PATH']}"
+    g = lambda d, *a: subprocess.run(["git", "-C", str(d), *a], check=True,  # noqa: E731
+                                     capture_output=True, text=True).stdout
+    sha = "a" * 40
+
+    tracker.CONFIG.write_text(tracker.DEFAULT_CONFIG)
+    tracker.sync(FILES)
+    out = tmp / "local-copy"
+    tracker.remote_setup("me/data", sha, out, create=False)
+    g(out, "remote", "add", "origin", str(bare))
+    g(out, "push", "-q", "origin", "main")
+
+    # the daily job adds history in the repo; the user edits the schedule on GitHub
+    job = tmp / "job"
+    subprocess.run(["git", "clone", "-q", str(bare), str(job)], check=True)
+    for d in (job,):
+        g(d, "config", "user.email", "t@example.com"); g(d, "config", "user.name", "t")
+    priv = tracker.KEY.read_bytes()
+    runner = tmp / "runner"
+    vault.unpack(job / "data", runner, priv)
+    with open(runner / "history.csv", "a") as f:
+        f.write("2099-01-02,1,1,0,0,0\n")
+    vault.pack(runner, job / "data", priv)
+    wf = job / ".github/workflows/daily.yml"
+    wf.write_text(wf.read_text() + "# my edit\n")
+    g(job, "commit", "-qam", "job")
+    g(job, "push", "-q")
+
+    # user renames an account locally and re-runs setup from the stale copy
+    tracker.CONFIG.write_text(tracker.DEFAULT_CONFIG.replace("accounts: {}",
+                                                             'accounts: {"x": {name: "Mine"}}'))
+    tracker.remote_setup("me/data", sha, out, create=True)
+    check = tmp / "check"
+    subprocess.run(["git", "clone", "-q", str(bare), str(check)], check=True)
+    vault.unpack(check / "data", tmp / "final", priv)
+    assert "2099-01-02" in (tmp / "final/history.csv").read_text()       # job's history kept
+    assert 'name: "Mine"' in (tmp / "final/config.yaml").read_text()      # local edit kept
+    assert "# my edit" in (check / ".github/workflows/daily.yml").read_text()
+
+    # a computer without the key must not create a new one for an existing repo
+    saved = tracker.KEY.read_bytes()
+    tracker.KEY.unlink()
+    try:
+        tracker.remote_setup("me/data", sha, tmp / "other", create=True)
+        raise AssertionError("ran without the key")
+    except SystemExit as e:
+        assert "no key" in str(e.code)
+    finally:
+        tracker.KEY.write_bytes(saved)
+
+
 def test_strict_update_fails_without_prices():
     tracker.CONFIG.write_text(tracker.DEFAULT_CONFIG)
     tracker.sync(FILES)

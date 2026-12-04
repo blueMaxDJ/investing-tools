@@ -1,6 +1,8 @@
 # Portfolio tracker
 
-One view of **every account you own** (brokerage, 401(k)s, IRAs, Roth, HSA), re-priced every weekday, with a health check and a dashboard. It runs on your own computer.
+One view of **every account you own** (brokerage, 401(k)s, IRAs, Roth, HSA), re-priced every weekday, with a health check and a dashboard. It runs on your own computer, or on GitHub from a private, encrypted repo.
+
+**New here? Follow the step-by-step [Getting Started guide](../GETTING_STARTED.md).**
 
 ```bash
 # 1. Sync: give it ALL your current statements (CSV / Excel / PDF), one or many per institution

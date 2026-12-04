@@ -584,27 +584,60 @@ def _ensure_key() -> bytes:
 
 def remote_setup(repo: str, tools_ref: str, out: Path, create: bool = False):
     """Build the private repo (workflow + encrypted copy of your data) in OUT.
-    With create=True also create it on GitHub (private) and set its secrets."""
+    With create=True also create it on GitHub (private), or update it if it exists,
+    and set its secrets. Safe to run again: an existing repo is pulled first, its
+    newer history is kept, and your edited workflow is not overwritten."""
     import subprocess
     import vault
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise SystemExit("--repo must look like OWNER/NAME")
     if not re.fullmatch(r"[0-9a-f]{40}|v[\w.-]+", tools_ref):
         raise SystemExit("--tools-ref must be a full commit SHA or a tag (pinned code)")
+    git = lambda *a: subprocess.run(["git", "-C", str(out), *a], check=True,  # noqa: E731
+                                    capture_output=True, text=True).stdout
+    exists = False
+    if create:
+        r = subprocess.run(["gh", "repo", "view", repo, "--json", "visibility", "-q",
+                            ".visibility"], capture_output=True, text=True)
+        exists = r.returncode == 0
+        if exists and r.stdout.strip() != "PRIVATE":
+            raise SystemExit(f"{repo} exists and is NOT private. Stopping.")
+        if exists and not KEY.exists():
+            raise SystemExit(f"{repo} already exists, but there is no key at {KEY}.\n"
+                             "Restore it from your backup (password manager) into that file "
+                             "first; a new key could not read the existing data.")
     priv = _ensure_key()
+    if exists:
+        if not (out / ".git").exists():
+            if out.exists() and any(out.iterdir()):
+                raise SystemExit(f"{out} exists but is not a copy of {repo}. Move it away.")
+            _gh("repo", "clone", repo, str(out), "--", "-q")
+        _gh("auth", "setup-git")
+        try:
+            git("pull", "-q", "--ff-only", "origin", "main")
+        except subprocess.CalledProcessError:
+            raise SystemExit(f"Couldn't update {out} from {repo} (local changes?). "
+                             f"Move that folder away and run this again.")
+        pub = out / "public_key.pem"
+        if pub.exists() and pub.read_bytes().strip() != vault.public_from_private(priv).strip():
+            raise SystemExit(f"Your key at {KEY} is not the key of {repo}. "
+                             "Restore the right one from your backup.")
+        _take_newer_from_repo(out / "data", priv)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
-    wf = (REMOTE_TEMPLATE / "daily.yml").read_text()
-    wf = wf.replace("__TOOLS_REPO__", TOOLS_REPO).replace("__TOOLS_REF__", tools_ref)
-    (out / ".github/workflows").mkdir(parents=True, exist_ok=True)
-    (out / ".github/workflows/daily.yml").write_text(wf)
+    wf_path = out / ".github/workflows/daily.yml"
+    if not wf_path.exists():                     # never overwrite your edited schedule
+        wf = (REMOTE_TEMPLATE / "daily.yml").read_text()
+        wf = wf.replace("__TOOLS_REPO__", TOOLS_REPO).replace("__TOOLS_REF__", tools_ref)
+        wf_path.parent.mkdir(parents=True, exist_ok=True)
+        wf_path.write_text(wf)
+    else:
+        print(f"Kept the existing workflow {wf_path.name} (edit TOOLS_REF there to upgrade)")
     (out / "README.md").write_text((REMOTE_TEMPLATE / "README.md").read_text())
     (out / "public_key.pem").write_bytes(vault.public_from_private(priv))
     (out / "inbox").mkdir(exist_ok=True)
     (out / "inbox/.gitkeep").touch()
     vault.pack(HOME, out / "data", priv)
-    git = lambda *a: subprocess.run(["git", "-C", str(out), *a], check=True,  # noqa: E731
-                                    capture_output=True, text=True).stdout
     if not (out / ".git").exists():
         git("init", "-q", "-b", "main")
     me = subprocess.run(["git", "-C", str(Path(__file__).parent), "config", "user.email"],
@@ -621,16 +654,8 @@ def remote_setup(repo: str, tools_ref: str, out: Path, create: bool = False):
     if not create:
         print(f"Next: tracker.py remote-setup --repo {repo} --tools-ref {tools_ref} --create")
         return
-    exists = subprocess.run(["gh", "repo", "view", repo, "--json", "visibility", "-q",
-                             ".visibility"], capture_output=True, text=True)
-    if exists.returncode == 0:
-        if exists.stdout.strip() != "PRIVATE":
-            raise SystemExit(f"{repo} exists and is NOT private. Stopping.")
-        if not subprocess.run(["git", "-C", str(out), "remote"], capture_output=True,
-                              text=True).stdout.strip():
-            git("remote", "add", "origin", f"https://github.com/{repo}.git")
-        _gh("auth", "setup-git")
-        git("push", "-q", "-u", "origin", "main")
+    if exists:
+        git("push", "-q", "origin", "HEAD:main")
     else:
         _gh("repo", "create", repo, "--private", "--source", str(out), "--push",
             "--description", "Portfolio data (encrypted)")
@@ -647,6 +672,31 @@ def remote_setup(repo: str, tools_ref: str, out: Path, create: bool = False):
             print(f"  Set secret {secret} (for {chan})")
     print(f"  Set secret DATA_KEY\nDone: https://github.com/{repo}  (private)\n"
           f"Run it now:  gh workflow run daily.yml -R {repo}")
+
+
+def _take_newer_from_repo(data_dir: Path, priv: bytes):
+    """Before re-uploading, copy what the repo has that is newer than this computer:
+    history, reports and snapshots written by the daily job always come from the repo;
+    current.json if the repo's sync is newer; config.yaml only if this computer still
+    has the untouched default (your local edits win otherwise)."""
+    import vault
+    for enc in sorted(data_dir.rglob("*.enc")) if data_dir.exists() else []:
+        rel = enc.relative_to(data_dir).as_posix()[:-4]
+        local = HOME / rel
+        theirs = vault.decrypt(priv, enc.read_bytes())
+        if rel == "config.yaml":
+            if local.exists() and local.read_text() != DEFAULT_CONFIG:
+                continue
+        elif rel == "current.json" and local.exists():
+            try:
+                if json.loads(local.read_text())["synced_at"] >= \
+                        json.loads(theirs)["synced_at"]:
+                    continue
+            except (KeyError, ValueError):
+                pass
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(theirs)
+        os.chmod(local, 0o600)
 
 
 def remote_send(files: list[Path], merge: bool, repo: str):
