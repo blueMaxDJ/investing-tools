@@ -33,7 +33,14 @@ SMTP_HOSTS = {   # email domain → (host, port); anything else is asked for
 }
 
 
+ENV_SECRETS = {"password": "PORTFOLIO_SMTP_PASSWORD", "bot_token": "PORTFOLIO_TELEGRAM_TOKEN"}
+
+
 def _secret(cfg: dict, name: str) -> str | None:
+    # GitHub Actions (private-repo mode) passes secrets as environment variables;
+    # they win over a local *_file path, which does not exist there.
+    if os.environ.get(ENV_SECRETS.get(name, "-")):
+        return os.environ[ENV_SECRETS[name]]
     if cfg.get(f"{name}_file"):
         p = Path(cfg[f"{name}_file"]).expanduser()
         return p.read_text().strip() if p.exists() else None

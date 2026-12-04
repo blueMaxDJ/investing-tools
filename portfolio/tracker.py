@@ -9,6 +9,8 @@ Portfolio tracker: one view of every account, re-priced daily.
     python portfolio/tracker.py telegram-setup    # daily Telegram message from your own bot
     python portfolio/tracker.py email-setup       # or a daily email (asks for an app password)
     python portfolio/tracker.py notify-test       # send today's email / message now
+    python portfolio/tracker.py remote-setup ...  # keep the data in a private GitHub repo,
+                                                  # encrypted; GitHub runs the daily job
 
 `sync` replaces your holdings with what the statements say (run it after you
 trade, with ALL your statements). `--merge` updates only the accounts in the
@@ -147,8 +149,9 @@ def account_type(label: str) -> str:
     return "taxable"
 
 
-def sync(files: list[Path], merge: bool = False) -> dict:
-    cfg = load_config()
+def read_statements(files: list[Path]) -> tuple[dict, list]:
+    """Statements → {account key: account}. Reads files only; writes nothing
+    (the web page uses this to build what it sends to the private repo)."""
     accounts: dict[str, dict] = {}
     report = []
     for f in files:
@@ -175,11 +178,24 @@ def sync(files: list[Path], merge: bool = False) -> dict:
                 "holdings": [asdict(h) for h in s.holdings],
             }
             report.append((f.name, key, s.reconciled))
+    return accounts, report
+
+
+def sync(files: list[Path], merge: bool = False) -> dict:
+    accounts, report = read_statements(files)
     if not accounts:
         raise SystemExit("No accounts read. Nothing changed.")
+    snap = save_snapshot(accounts, merge)
+    print(f"\nSynced {len(snap['accounts'])} account(s) → {CURRENT}")
+    for name, key, rec in report:
+        mark = {True: "✓ reconciled", False: "✗ DOES NOT RECONCILE", None: "? no total to check"}
+        print(f"  {name:<38} {key or '':<52} {mark.get(rec, rec)}")
+    return snap
 
+
+def save_snapshot(accounts: dict, merge: bool = False) -> dict:
+    cfg = load_config()
     classify(accounts, cfg)
-
     prev = load_current()
     if merge and prev:
         keep = {k: v for k, v in prev["accounts"].items() if k not in accounts}
@@ -189,11 +205,6 @@ def sync(files: list[Path], merge: bool = False) -> dict:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     _write_json(HOME / "snapshots" / f"{stamp}.json", snap)
     _write_json(CURRENT, snap)
-
-    print(f"\nSynced {len(accounts)} account(s) → {CURRENT}")
-    for name, key, rec in report:
-        mark = {True: "✓ reconciled", False: "✗ DOES NOT RECONCILE", None: "? no total to check"}
-        print(f"  {name:<38} {key or '':<52} {mark.get(rec, rec)}")
     return snap
 
 
@@ -359,7 +370,11 @@ def append_history(day: str, positions):
     return rows
 
 
-def update(notify: bool = True, prices: pd.DataFrame | None = None) -> dict:
+def update(notify: bool = True, prices: pd.DataFrame | None = None,
+           strict: bool = False) -> dict:
+    """strict (GitHub job): fail instead of reporting stale statement values when no
+    market prices came back, and fail when a configured notification wasn't sent,
+    so the failed run (and GitHub's failure email) tells you."""
     import health
     import dashboard
     cfg = load_config()
@@ -368,6 +383,8 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None) -> dict:
         raise SystemExit("No holdings yet. Run:  tracker.py sync <statements…>")
     classify(snap["accounts"], cfg)          # pick up rule / fund-list changes
     positions, prices, unpriced = price_positions(snap, cfg, prices)
+    if strict and not any(p["priced"] == "market" for p in positions):
+        raise SystemExit("No market prices came back (Yahoo Finance unreachable?)")
     day = prices.index[-1].date().isoformat() if len(prices) else date.today().isoformat()
     hist = append_history(day, positions)
     series = holdings_series(positions, prices)
@@ -386,7 +403,8 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None) -> dict:
     print(f"\nDashboard → {DASHBOARD}")
     if notify:
         import notify as nt
-        nt.send(cfg["notify"], text, DASHBOARD, rep)
+        if not nt.send(cfg["notify"], text, DASHBOARD, rep) and strict:
+            raise SystemExit("The notification could not be sent")
     return rep
 
 
@@ -510,10 +528,174 @@ def notify_test():
         raise SystemExit(1)
 
 
+# ── private GitHub repo (encrypted) ──────────────────────────────────────────
+# Your data can live in a PRIVATE repo, encrypted, where a scheduled GitHub
+# Actions job re-prices it and sends the daily email / Telegram message.
+# See portfolio/remote/README.md.
+
+KEY = SECRETS / "data_key.pem"
+REMOTE_TEMPLATE = Path(__file__).resolve().parent / "remote"
+TOOLS_REPO = "blueMaxDJ/investing-tools"
+
+
+def seal_accounts(accounts: dict, merge: bool, pub_pem: bytes) -> bytes:
+    """What the web page and `remote-send` put in the repo's inbox/."""
+    import vault
+    msg = {"v": 1, "mode": "merge" if merge else "replace",
+           "sent_at": datetime.now().isoformat(timespec="seconds"), "accounts": accounts}
+    return vault.encrypt(pub_pem, json.dumps(msg, default=str).encode())
+
+
+def apply_inbox(inbox: Path, key: Path) -> int:
+    """Decrypt inbox/*.enc (oldest first) into current.json, then delete them."""
+    import vault
+    files = sorted(inbox.glob("*.enc")) if inbox.exists() else []
+    for f in files:
+        msg = json.loads(vault.decrypt(key.read_bytes(), f.read_bytes()))
+        accts = msg.get("accounts")
+        if msg.get("v") != 1 or not isinstance(accts, dict) or not accts or not all(
+                isinstance(a, dict) and isinstance(a.get("holdings"), list)
+                for a in accts.values()):
+            raise SystemExit(f"{f.name}: not a holdings upload")
+        save_snapshot(accts, merge=msg.get("mode") == "merge")
+        f.unlink()
+    return len(files)
+
+
+def _gh(*args, input=None, check=True) -> str:
+    import subprocess
+    r = subprocess.run(["gh", *args], input=input, capture_output=True, text=True)
+    if check and r.returncode:
+        raise SystemExit(f"gh {args[0]} {args[1] if len(args) > 1 else ''}: "
+                         f"{r.stderr.strip()[:300]}")
+    return r.stdout
+
+
+def _ensure_key() -> bytes:
+    import vault
+    if not KEY.exists():
+        priv, _ = vault.new_keypair()
+        _write_secret(KEY.name, priv.decode())
+        print(f"Created the encryption key {KEY} (readable only by you).\n"
+              "  Back it up now (e.g. in your password manager). GitHub secrets can't be\n"
+              "  read back, so this file is the only copy you can get at.")
+    return KEY.read_bytes()
+
+
+def remote_setup(repo: str, tools_ref: str, out: Path, create: bool = False):
+    """Build the private repo (workflow + encrypted copy of your data) in OUT.
+    With create=True also create it on GitHub (private) and set its secrets."""
+    import subprocess
+    import vault
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise SystemExit("--repo must look like OWNER/NAME")
+    if not re.fullmatch(r"[0-9a-f]{40}|v[\w.-]+", tools_ref):
+        raise SystemExit("--tools-ref must be a full commit SHA or a tag (pinned code)")
+    priv = _ensure_key()
+    out.mkdir(parents=True, exist_ok=True)
+    os.chmod(out, 0o700)
+    wf = (REMOTE_TEMPLATE / "daily.yml").read_text()
+    wf = wf.replace("__TOOLS_REPO__", TOOLS_REPO).replace("__TOOLS_REF__", tools_ref)
+    (out / ".github/workflows").mkdir(parents=True, exist_ok=True)
+    (out / ".github/workflows/daily.yml").write_text(wf)
+    (out / "README.md").write_text((REMOTE_TEMPLATE / "README.md").read_text())
+    (out / "public_key.pem").write_bytes(vault.public_from_private(priv))
+    (out / "inbox").mkdir(exist_ok=True)
+    (out / "inbox/.gitkeep").touch()
+    vault.pack(HOME, out / "data", priv)
+    git = lambda *a: subprocess.run(["git", "-C", str(out), *a], check=True,  # noqa: E731
+                                    capture_output=True, text=True).stdout
+    if not (out / ".git").exists():
+        git("init", "-q", "-b", "main")
+    me = subprocess.run(["git", "-C", str(Path(__file__).parent), "config", "user.email"],
+                        capture_output=True, text=True).stdout.strip()
+    name = subprocess.run(["git", "-C", str(Path(__file__).parent), "config", "user.name"],
+                          capture_output=True, text=True).stdout.strip()
+    if me:
+        git("config", "user.email", me)
+        git("config", "user.name", name or "portfolio")
+    git("add", "-A")
+    if git("status", "--porcelain").strip():
+        git("commit", "-q", "-m", "Portfolio data (encrypted)")
+    print(f"Private repo prepared in {out}")
+    if not create:
+        print(f"Next: tracker.py remote-setup --repo {repo} --tools-ref {tools_ref} --create")
+        return
+    exists = subprocess.run(["gh", "repo", "view", repo, "--json", "visibility", "-q",
+                             ".visibility"], capture_output=True, text=True)
+    if exists.returncode == 0:
+        if exists.stdout.strip() != "PRIVATE":
+            raise SystemExit(f"{repo} exists and is NOT private. Stopping.")
+        if not subprocess.run(["git", "-C", str(out), "remote"], capture_output=True,
+                              text=True).stdout.strip():
+            git("remote", "add", "origin", f"https://github.com/{repo}.git")
+        _gh("auth", "setup-git")
+        git("push", "-q", "-u", "origin", "main")
+    else:
+        _gh("repo", "create", repo, "--private", "--source", str(out), "--push",
+            "--description", "Portfolio data (encrypted)")
+    if _gh("repo", "view", repo, "--json", "visibility", "-q", ".visibility").strip() \
+            != "PRIVATE":
+        raise SystemExit(f"{repo} is not private!")
+    _gh("secret", "set", "DATA_KEY", "-R", repo, input=priv.decode())
+    cfg = load_config()["notify"]
+    import notify as nt
+    for chan, field, secret in (("email", "password", "SMTP_PASSWORD"),
+                                ("telegram", "bot_token", "TELEGRAM_TOKEN")):
+        if chan in cfg and (val := nt._secret(cfg[chan], field)):
+            _gh("secret", "set", secret, "-R", repo, input=val)
+            print(f"  Set secret {secret} (for {chan})")
+    print(f"  Set secret DATA_KEY\nDone: https://github.com/{repo}  (private)\n"
+          f"Run it now:  gh workflow run daily.yml -R {repo}")
+
+
+def remote_send(files: list[Path], merge: bool, repo: str):
+    """Read statements here and upload the holdings, encrypted, to the repo's inbox."""
+    import base64
+    accounts, report = read_statements(files)
+    if not accounts:
+        raise SystemExit("No accounts read. Nothing sent.")
+    classify(accounts, load_config())
+    pub = base64.b64decode(json.loads(_gh("api", f"repos/{repo}/contents/public_key.pem"))
+                           ["content"])
+    blob = seal_accounts(accounts, merge, pub)
+    name = f"inbox/{datetime.now():%Y%m%d-%H%M%S}-cli.json.enc"
+    _gh("api", "-X", "PUT", f"repos/{repo}/contents/{name}", "--input", "-",
+        input=json.dumps({"message": "Holdings upload (encrypted)",
+                          "content": base64.b64encode(blob).decode()}))
+    print(f"Sent {len(accounts)} account(s), encrypted. The repo's job runs now:\n"
+          f"  https://github.com/{repo}/actions")
+
+
+def remote_pull(repo: str):
+    """Download and decrypt the repo's data into $PORTFOLIO_HOME (replaces local
+    history/reports with the repo's), then rebuild the local dashboard."""
+    import shutil
+    import tempfile
+    import dashboard
+    import vault
+    if not KEY.exists():
+        raise SystemExit(f"No key at {KEY}.")
+    tmp = Path(tempfile.mkdtemp(prefix="portfolio-"))
+    try:
+        _gh("repo", "clone", repo, str(tmp / "r"), "--", "-q", "--depth", "1")
+        n = vault.unpack(tmp / "r" / "data", HOME, KEY.read_bytes())
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    reports = sorted((HOME / "reports").glob("*.json"))
+    if reports and HISTORY.exists():
+        DASHBOARD.write_text(dashboard.render(json.loads(reports[-1].read_text()),
+                                              pd.read_csv(HISTORY)))
+        os.chmod(DASHBOARD, 0o600)
+    print(f"Pulled {n} file(s) from {repo}. Open with: tracker.py open")
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--quiet", action="store_true",
+                    help="print nothing about your holdings (for GitHub Actions logs)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="read ALL your statements and replace holdings")
     s.add_argument("files", nargs="+", type=Path)
@@ -521,6 +703,8 @@ def main(argv=None):
                    help="only update the accounts in these files; keep the others")
     u = sub.add_parser("update", help="daily: re-price, health check, dashboard, notify")
     u.add_argument("--no-notify", action="store_true")
+    u.add_argument("--strict", action="store_true",
+                   help="fail if no market prices came back or a notification failed")
     sub.add_parser("open", help="open the dashboard in your browser")
     sub.add_parser("accounts", help="list accounts with their type")
     e = sub.add_parser("email-setup", help="set up the daily email (asks for an app password)")
@@ -530,13 +714,50 @@ def main(argv=None):
     t = sub.add_parser("telegram-setup", help="set up the daily Telegram message")
     t.add_argument("--token-stdin", action="store_true", help="read the bot token from stdin")
     sub.add_parser("notify-test", help="send the latest report by email / Telegram now")
+    i = sub.add_parser("inbox", help="(GitHub job) apply encrypted uploads from DIR")
+    i.add_argument("dir", type=Path)
+    i.add_argument("--key", type=Path, required=True)
+    r = sub.add_parser("remote-setup", help="move your data to a private, encrypted GitHub repo")
+    r.add_argument("--repo", required=True, help="OWNER/NAME of the PRIVATE repo")
+    r.add_argument("--tools-ref", required=True,
+                   help="commit SHA or tag of investing-tools the job runs (pinned)")
+    r.add_argument("--dir", type=Path, default=HOME / "remote-repo")
+    r.add_argument("--create", action="store_true",
+                   help="also create the repo on GitHub and set its secrets (uses gh)")
+    rs = sub.add_parser("remote-send", help="read statements, upload holdings (encrypted)")
+    rs.add_argument("files", nargs="+", type=Path)
+    rs.add_argument("--repo", required=True)
+    rs.add_argument("--merge", action="store_true")
+    rp = sub.add_parser("remote-pull", help="download + decrypt the repo's data to here")
+    rp.add_argument("--repo", required=True)
     args = ap.parse_args(argv)
+    if not args.quiet:
+        return _run(args)
+    import contextlib
+    import io
+    import traceback
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            _run(args)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print("Stopped:", e.code if isinstance(e.code, int) else
+                  "see the message by running locally", file=sys.stderr)
+        raise SystemExit(1 if e.code else 0)
+    except Exception as e:                # don't print the message: it may hold values
+        print(f"{type(e).__name__} (details hidden in --quiet mode) at:", file=sys.stderr)
+        for fr in traceback.extract_tb(e.__traceback__)[-6:]:
+            print(f"  {Path(fr.filename).name}:{fr.lineno} in {fr.name}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def _run(args):
 
     if args.cmd == "sync":
         sync(args.files, args.merge)
         update(notify=False)
     elif args.cmd == "update":
-        update(notify=not args.no_notify)
+        update(notify=not args.no_notify, strict=args.strict)
     elif args.cmd == "open":
         import webbrowser
         if not DASHBOARD.exists():
@@ -557,6 +778,15 @@ def main(argv=None):
         telegram_setup(token_stdin=args.token_stdin)
     elif args.cmd == "notify-test":
         notify_test()
+    elif args.cmd == "inbox":
+        if apply_inbox(args.dir, args.key):
+            print("Applied new holdings")
+    elif args.cmd == "remote-setup":
+        remote_setup(args.repo, args.tools_ref, args.dir, args.create)
+    elif args.cmd == "remote-send":
+        remote_send(args.files, args.merge, args.repo)
+    elif args.cmd == "remote-pull":
+        remote_pull(args.repo)
 
 
 if __name__ == "__main__":

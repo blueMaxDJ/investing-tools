@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Privacy: this page may talk to itself, the Pyodide CDN, PyPI and the GitHub API, nothing
+     else. Statements are read here in the browser and are never sent. Only the parsed holdings,
+     encrypted with YOUR repo's public key, go to YOUR private repo, and only when you click.
+     The main rebalancer page (index.html) can't reach GitHub at all. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org https://api.github.com; style-src 'self'; img-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Send holdings to my private repo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1><a href="./">investing-tools</a></h1>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="privacy">🔒 For the portfolio tracker's <strong>private-repo mode</strong> (<code>tracker.py remote-setup</code>): your daily email or Telegram message runs from your own private GitHub repo. This page reads your statements <strong>in your browser</strong> and sends only the holdings, <strong>encrypted</strong> with your repo's public key. The statements are never uploaded, and this page can't decrypt anything.</p>
+
+  <div class="card">
+    <h2><span class="step">1</span> Add your statements</h2>
+    <label id="drop" class="drop" tabindex="0">
+      <input id="files" type="file" multiple accept=".csv,.txt,.xlsx,.xlsm,.xls,.pdf" hidden>
+      <strong>Drop CSV, Excel or PDF position statements here</strong>
+      <span>or click to choose files. Add one file per account.</span>
+    </label>
+    <ul id="file-list" class="file-list"></ul>
+    <label class="check"><input id="gh-merge" type="checkbox" checked> Update only the accounts in these files (keep the others)</label>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">2</span> Your private repo</h2>
+    <div class="row">
+      <label>Private repo
+        <input id="gh-repo" placeholder="your-name/portfolio-data" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Access token
+        <input id="gh-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+      </label>
+    </div>
+    <details>
+      <summary>How to make the access token</summary>
+      <ol>
+        <li>On GitHub: Settings → Developer settings → <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained tokens → Generate new token</a>.</li>
+        <li>Set an expiration date (e.g. 90 days). Under <em>Repository access</em>, choose <em>Only select repositories</em> and pick your private data repo.</li>
+        <li>Under <em>Repository permissions</em>, set <em>Contents</em> to <em>Read and write</em>. Leave everything else as it is.</li>
+        <li>Paste the token above. This tab keeps it only until you close the tab.</li>
+      </ol>
+      <p class="hint">This page refuses to send to a repo that isn't private.</p>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">3</span> Send</h2>
+    <div class="row center">
+      <button id="gh-send" class="primary" disabled>Encrypt and send</button>
+      <span id="status" class="status">Starting Python engine… (first visit takes ~15 seconds)</span>
+    </div>
+  </div>
+</main>
+
+<footer class="wrap foot">
+  <p><a href="./">Back to the rebalancer</a> · <a href="https://github.com/blueMaxDJ/investing-tools/blob/main/portfolio/README.md#run-it-on-github-instead-private-repo-encrypted">How private-repo mode works</a></p>
+</footer>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="seal.js"></script>
+<script src="sync.js"></script>
+</body>
+</html>

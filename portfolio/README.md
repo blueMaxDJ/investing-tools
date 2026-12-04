@@ -84,6 +84,42 @@ recommendations) with the interactive dashboard attached. Gmail and Google Works
 The password is kept in `secrets/smtp_password` in the data folder (readable only by you), never
 in `config.yaml` or the repo. Outlook / Microsoft 365, iCloud, Yahoo and Fastmail work too.
 
+## Run it on GitHub instead (private repo, encrypted)
+
+Use this if your computer isn't always on at 5:30 pm. Your data moves to a **private** GitHub repo, where
+every file is encrypted, and a scheduled GitHub Actions job does the daily update and sends the
+email / Telegram message.
+
+```bash
+# one time: creates the key, the private repo, its workflow and its secrets (uses the gh CLI)
+python portfolio/tracker.py remote-setup --repo YOU/portfolio-data \
+       --tools-ref <commit SHA of investing-tools> --create
+# new statements, from this computer:
+python portfolio/tracker.py remote-send statements/*.pdf --repo YOU/portfolio-data --merge
+# or from the web page: …/investing-tools/sync.html ("Send holdings to my private repo")
+# see the latest dashboard here:
+python portfolio/tracker.py remote-pull --repo YOU/portfolio-data && python portfolio/tracker.py open
+```
+
+How it works:
+
+- **Encryption:** each file is encrypted with AES-256-GCM, and the AES key is wrapped with RSA-4096
+  (`portfolio/vault.py`).
+- **Who can encrypt and decrypt:** the web page and `remote-send` have only the *public* key, so they can
+  encrypt but not decrypt. The private key is in the repo's Actions secret `DATA_KEY` and in
+  `secrets/data_key.pem` here. Back that file up; without it the data can't be read.
+- **What the web page sends:** it reads statements in the browser with the same code as `sync`, and sends
+  only the parsed holdings, encrypted. It refuses to send to a public repo.
+- **Access token for the web page:** a fine-grained token limited to the data repo, with Contents
+  read/write. It is kept only in the open tab.
+- **Pinned code:** the job runs investing-tools at the pinned commit (`TOOLS_REF` in the workflow),
+  because that code gets the key. To upgrade, change the SHA.
+- **Logs:** they show no balances or holdings (`--quiet`).
+- **What the encryption doesn't cover:** someone who takes over your GitHub account could use the
+  secret. Turn on 2FA.
+- **Avoid duplicate messages:** turn off the local timer
+  (`systemctl --user disable --now portfolio-update.timer`).
+
 ## Privacy
 
 - Data lives in `~/.local/share/investing-tools/portfolio/` (or `$PORTFOLIO_HOME`), **outside the repo**, readable only by you. Statements themselves are not copied there, only the parsed holdings.

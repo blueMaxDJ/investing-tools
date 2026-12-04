@@ -1,0 +1,90 @@
+# Daily portfolio update for a PRIVATE data repo (created by `tracker.py remote-setup`).
+#
+# The data in data/ and inbox/ is encrypted. This job decrypts it into a temporary
+# folder on the runner, re-prices it, sends the daily email / Telegram message,
+# encrypts the result and commits it. Nothing readable is committed or logged.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   DATA_KEY        private key that decrypts data/ (required)
+#   SMTP_PASSWORD   email app password   (if email is set up)
+#   TELEGRAM_TOKEN  Telegram bot token   (if Telegram is set up)
+name: Portfolio
+
+on:
+  schedule:
+    - cron: "30 21 * * 1-5"      # weekdays 21:30 UTC, after the US close (may start late)
+  push:
+    branches: [main]
+    paths: ["inbox/**"]          # new holdings uploaded from the web page or remote-send
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: portfolio
+  cancel-in-progress: false
+
+env:
+  # The code that runs here gets your decryption key, so it is pinned to a
+  # reviewed commit of the public tools. Change it to upgrade.
+  TOOLS_REPO: __TOOLS_REPO__
+  TOOLS_REF: __TOOLS_REF__
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TOOLS_REPO }}
+          ref: ${{ env.TOOLS_REF }}
+          path: .tools
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -q -r .tools/requirements.txt cryptography
+
+      - name: Magic Formula ranking (published weekly by investing-tools)
+        continue-on-error: true
+        run: |
+          owner="${TOOLS_REPO%%/*}"; name="${TOOLS_REPO#*/}"
+          mkdir -p .tools/data
+          curl -fsSL "https://${owner,,}.github.io/${name}/data/mf_ranks.csv" -o .tools/data/mf_ranks.csv
+
+      - name: Update (decrypt → re-price → notify → encrypt)
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+          PORTFOLIO_SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          PORTFOLIO_TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PORTFOLIO_HOME="$RUNNER_TEMP/portfolio"
+          key="$RUNNER_TEMP/key.pem"
+          trap 'rm -rf "$key" "$PORTFOLIO_HOME"' EXIT
+          printf '%s\n' "$DATA_KEY" > "$key"
+          python .tools/portfolio/vault.py unpack data "$PORTFOLIO_HOME" --key "$key"
+          python .tools/portfolio/tracker.py --quiet inbox inbox --key "$key"
+          python .tools/portfolio/tracker.py --quiet update --strict
+          python .tools/portfolio/vault.py pack "$PORTFOLIO_HOME" data --key "$key"
+
+      - name: Save
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data inbox
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -q -m "Daily update (encrypted)"
+          for i in 1 2 3; do
+            git pull -q --rebase && git push -q && exit 0
+            sleep 5
+          done
+          exit 1

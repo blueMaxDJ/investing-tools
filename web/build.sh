@@ -8,8 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 rm -rf _site
 mkdir -p _site/py _site/docs _site/samples _site/data
-cp web/index.html web/guide.html web/app.js web/guide.js web/style.css _site/
-cp strategy/rebalance.py strategy/targets.yaml web/glue.py _site/py/
+cp web/index.html web/guide.html web/sync.html web/app.js web/seal.js web/sync.js web/guide.js web/style.css _site/
+cp strategy/rebalance.py strategy/targets.yaml web/glue.py portfolio/tracker.py portfolio/market.py _site/py/
 cp strategy/quant_strategy_plan.md options/options_strategies.md options/options_framework.md _site/docs/
 cp strategy/tests/fixtures/* _site/samples/
 # Magic Formula ranking (optional): produced by web/export_mf.py

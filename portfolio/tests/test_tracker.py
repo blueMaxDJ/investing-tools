@@ -204,6 +204,69 @@ def test_account_types():
     assert tracker.account_type("Individual Brokerage") == "taxable"
 
 
+def test_vault_and_inbox():
+    """Encrypted repo round trip: pack/unpack, only changed files rewritten,
+    an inbox upload (merge) applied and deleted, wrong key rejected."""
+    import json
+    import vault
+    tracker.CONFIG.write_text(tracker.DEFAULT_CONFIG)
+    tracker.sync(FILES)
+    priv, pub = vault.new_keypair()
+    repo = Path(tempfile.mkdtemp())
+    first = vault.pack(Path(TMP), repo / "data", priv)
+    assert "current.json" in first and "config.yaml" in first
+    assert not any(n.startswith("secrets") or n.endswith(".html") for n in first)
+    for enc in (repo / "data").rglob("*.enc"):        # nothing readable in the repo
+        assert b"holdings" not in enc.read_bytes()
+    assert vault.pack(Path(TMP), repo / "data", priv) == []      # unchanged → no rewrite
+
+    home2 = Path(tempfile.mkdtemp())
+    vault.unpack(repo / "data", home2, priv)
+    assert (home2 / "current.json").read_text() == tracker.CURRENT.read_text()
+
+    before = tracker.load_current()["accounts"]
+    one = {k: v for k, v in list(before.items())[:1]}
+    k = next(iter(one))
+    one[k] = dict(one[k], holdings=one[k]["holdings"][:1])
+    inbox = repo / "inbox"
+    inbox.mkdir()
+    (inbox / "1.json.enc").write_bytes(tracker.seal_accounts(one, True, pub))
+    keyf = repo / "key.pem"
+    keyf.write_bytes(priv)
+    assert tracker.apply_inbox(inbox, keyf) == 1 and not list(inbox.glob("*.enc"))
+    after = tracker.load_current()["accounts"]
+    assert set(after) == set(before) and len(after[k]["holdings"]) == 1
+
+    other, _ = vault.new_keypair()
+    try:
+        vault.decrypt(other, vault.encrypt(pub, b"x"))
+        raise AssertionError("wrong key decrypted")
+    except ValueError:
+        pass
+    env = json.loads(vault.encrypt(pub, b"hello"))
+    assert env["alg"] == vault.ALG and vault.decrypt(priv, json.dumps(env).encode()) == b"hello"
+
+
+def test_strict_update_fails_without_prices():
+    tracker.CONFIG.write_text(tracker.DEFAULT_CONFIG)
+    tracker.sync(FILES)
+    try:
+        tracker.update(notify=False, prices=pd.DataFrame(), strict=True)
+        raise AssertionError("strict update succeeded with no prices")
+    except SystemExit as e:
+        assert "No market prices" in str(e.code)
+
+
+def test_env_secret_wins():
+    import notify
+    os.environ["PORTFOLIO_SMTP_PASSWORD"] = "from-env"
+    try:
+        assert notify._secret({"password_file": "/nonexistent"}, "password") == "from-env"
+    finally:
+        del os.environ["PORTFOLIO_SMTP_PASSWORD"]
+    assert notify._secret({"password": "x"}, "password") == "x"
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

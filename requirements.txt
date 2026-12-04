@@ -7,4 +7,5 @@ PyYAML>=5.4
 pdfplumber>=0.11
 openpyxl>=3.1
 xlrd>=2.0
+cryptography>=41   # only for the private-repo mode (portfolio/vault.py)
 reportlab>=3.6   # only needed to regenerate test fixtures
