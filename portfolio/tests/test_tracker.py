@@ -337,6 +337,71 @@ def test_env_secret_wins():
     assert notify._secret({"password": "x"}, "password") == "x"
 
 
+def test_news_ranking():
+    import json
+    import re
+    import health
+    import news
+    import notify
+    now = 1_800_000_000.0
+    cache = Path(TMP) / "newscache"
+    cache.mkdir(exist_ok=True)
+    # VTI holds AAPL (6%) and XYZ (1%); you also own AAPL directly
+    (cache / "fund_holdings.json").write_text(json.dumps({
+        "VTI": {"top": {"AAPL": 0.06, "XYZ": 0.01}, "names": {"AAPL": "Apple Inc", "XYZ": "Xyz Corp"},
+                "_t": now}, "AAPL": {"top": {}, "_t": now}}))
+    pos = [{"symbol": "VTI", "priced": "market", "value_now": 60_000},
+           {"symbol": "AAPL", "priced": "market", "value_now": 40_000}]
+    info = {"VTI": {"quoteType": "ETF"}, "AAPL": {"quoteType": "EQUITY", "shortName": "Apple Inc."}}
+
+    def item(uid, title, pub="Reuters", hours=2, rel=(), q="stock market"):
+        return {"uuid": uid, "title": title, "publisher": pub, "link": f"https://x/{uid}",
+                "providerPublishTime": now - hours * 3600, "relatedTickers": list(rel), "_q": q}
+
+    items = [
+        item("a1", "Apple beats earnings estimates, raises guidance", rel=["AAPL"], q="AAPL"),
+        item("a2", "Apple beats earnings estimates and raises its guidance", pub="CNBC", rel=["AAPL"], q="AAPL"),
+        item("a3", "3 Apple stocks to buy now?", pub="Motley Fool", rel=["AAPL"], q="AAPL"),
+        item("a4", "Apple faces EU antitrust probe", rel=["AAPL"], q="AAPL"),
+        item("a5", "Apple CEO to step down, report says", rel=["AAPL"], q="AAPL"),
+        item("s1", "SailPoint earnings spotlight", rel=["SAIL", "AAPL"], q="AAPL"),
+        item("f1", "Fed signals rate cut as inflation cools", q="Federal Reserve"),
+        item("f2", "Stock market today: Dow, S&P 500 slide", rel=["^GSPC", "AAPL"], q="AAPL"),
+        item("i1", "Oracle shares plunge 12% after weak cloud guidance", rel=["ORCL"]),
+        item("old", "Fed hikes rates", hours=80),
+        item("sent", "Treasury yields jump to record", q="Treasury yields"),
+    ]
+    (cache / "news_seen.json").write_text(json.dumps({"last_run": now - 6 * 3600,
+                                                     "seen": {"sent": now - 6 * 3600}}))
+    top = news.top_news(pos, info, cache, 5, items=items, now=now)
+    ids = [n["uuid"] for n in top]
+    assert len(top) == 5 and "old" not in ids and "sent" not in ids   # too old / already sent
+    assert "a3" not in ids                                            # fluff
+    assert not ({"a1", "a2"} <= set(ids))                             # same story merged
+    assert sum(n["key"] == "AAPL" for n in top) == 2                  # max 2 per company
+    assert "f1" in ids and "f2" in ids and "s1" not in ids            # market news; side mention
+    f2 = next(n for n in top if n["uuid"] == "f2")
+    assert f2["kind"] == "market"                                     # roundup = market-wide
+    aapl = next(n for n in top if n["key"] == "AAPL")
+    assert aapl["why"].startswith("Your AAPL: 43.6% of portfolio (40.0% direct, 3.6% via VTI")
+    assert [n["kind"] for n in top] == ["holding"] * 2 + ["market"] * 2 + ["idea"]
+    assert next(n for n in top if n["kind"] == "idea")["uuid"] == "i1"   # Oracle: not owned
+    seen = json.loads((cache / "news_seen.json").read_text())
+    assert set(ids) <= set(seen["seen"]) and seen["last_run"] == now
+    # next run: what was sent is not repeated
+    again = news.top_news(pos, info, cache, 5, items=items, now=now + 60)
+    assert again and not set(ids) & {n["uuid"] for n in again}
+    assert re.search(news._mention("ON", "ON Semiconductor Corp"), "ON Semi beats estimates")
+    assert not re.search(news._mention("ON", None), "Stocks slide on jobs data")  # exact ticker
+    tracker.sync(FILES)
+    rep = tracker.update(notify=False, prices=fake_prices(["AAPL", "VOO", "VTI", "VXUS", "SPY"]))
+    assert "news" not in rep                                          # only fetched when sending
+    html_ = notify.email_html(dict(rep, news=top))
+    assert "Top news" in health.summary_text(dict(rep, news=top))
+    assert "https://x/a4" in notify.telegram_html(dict(rep, news=top))
+    assert "Top news" in html_ and "https://x/a4" in html_ and "New ideas" in html_
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

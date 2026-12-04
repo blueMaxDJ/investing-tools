@@ -273,6 +273,10 @@ statements).
 
 ## 7. Set up the email or Telegram message
 
+Each message has your total and today's change, accounts, health checks, recommendations, and
+the **top 5 finance news** for your portfolio: 2 about companies you own, 2 about the whole market,
+1 new idea ([how they're picked](portfolio/README.md#top-5-news-in-each-email)).
+
 Choose **one**. Either way, the setup sends a test message, and you shouldn't continue until it
 arrives.
 

@@ -21,7 +21,8 @@ from __future__ import annotations
 import html
 import os
 import re
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 SMTP_HOSTS = {   # email domain → (host, port); anything else is asked for
@@ -107,7 +108,7 @@ def _split(text: str) -> list[str]:
 
 
 def telegram_html(rep: dict) -> str:
-    """Telegram-flavoured HTML (only <b>, <i>, <code> are used)."""
+    """Telegram-flavoured HTML (only <b>, <i>, <code>, <a> are used)."""
     e = html.escape
     icon = {"alert": "🔴", "warn": "🟡", "tip": "💡", "ok": "🟢"}
     arrow = lambda x: "🟢" if x >= 0 else "🔻"                       # noqa: E731
@@ -124,6 +125,11 @@ def telegram_html(rep: dict) -> str:
         head.append("Moves: " + ", ".join(f"{e(m['symbol'])} {m['day_pct']:+.1f}%"
                                           for m in rep["movers"][:5]))
     blocks = ["\n".join(head)]
+
+    if rep.get("news"):
+        blocks.append("<b>📰 Top news</b>\n" + "\n".join(
+            f"• <a href=\"{e(n['link'], quote=True)}\">{e(n['title'])}</a> <i>{e(n['publisher'])}"
+            f" · {e(n['why'])}</i>" for n in rep["news"]))
 
     blocks.append("<b>Accounts</b>\n" + "\n".join(
         f"• {e(a['name'])}: {_m(a['value'])} ({_sgn(a['day_change'])})" for a in rep["accounts"]))
@@ -200,6 +206,20 @@ color:#1b1f24;font-size:14px;line-height:1.45;max-width:720px">
         out.append(f"<div style='margin-top:6px;color:{MUTED}'>Biggest moves: " + ", ".join(
             f"<b style='color:{col(m['day_pct'])}'>{e(m['symbol'])} {m['day_pct']:+.1f}%</b>"
             for m in rep["movers"][:5]) + "</div>")
+
+    # news
+    if rep.get("news"):
+        out.append(f"<h2 style='{h2}'>Top news</h2>")
+        for kind, label in (("holding", "Your holdings"), ("market", "Market"), ("idea", "New ideas")):
+            ns = [n for n in rep["news"] if n["kind"] == kind]
+            if ns:
+                out.append(f"<div style='color:{MUTED};font-size:12px;margin:8px 0 4px'>{label}</div>")
+            for n in ns:
+                t = datetime.fromtimestamp(n["time"], ZoneInfo("America/New_York")).strftime("%a %-I:%M %p ET")
+                out.append(f"<div style='margin:0 0 9px'><a href=\"{e(n['link'], quote=True)}\" "
+                           f"style='color:#1b1f24;font-weight:600;text-decoration:none'>{e(n['title'])}</a>"
+                           f"<div style='color:{MUTED};font-size:12.5px'>{e(n['publisher'])} · {t} · "
+                           f"{e(n['why'])}</div></div>")
 
     # accounts
     out.append(f"<h2 style='{h2}'>Accounts</h2><table style='border-collapse:collapse;width:100%'>"

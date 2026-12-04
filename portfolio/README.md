@@ -86,6 +86,30 @@ recommendations) with the interactive dashboard attached. Gmail and Google Works
 The password is kept in `secrets/smtp_password` in the data folder (readable only by you), never
 in `config.yaml` or the repo. Outlook / Microsoft 365, iCloud, Yahoo and Fastmail work too.
 
+## Top 5 news in each email
+
+Each email and Telegram message lists the 5 finance stories since the last one that matter most
+to **your** portfolio (`portfolio/news.py`):
+
+| Slot | What goes there | Ranked by |
+|---|---|---|
+| 2 × Your holdings | stories naming a company you own, directly or inside your funds (fund holdings are looked through, two levels deep) | its share of your portfolio |
+| 2 × Market | Fed, rates, inflation, jobs, index moves | a fixed weight (like a 10% position) |
+| 1 × New idea | a big story about a company you don't own | a smaller fixed weight |
+
+The weight for each slot is then multiplied by:
+
+- **How big the news is:** earnings, guidance, downgrades, mergers, investigations and Fed decisions count 3×,
+  big price moves 2×. "Stocks to buy" / "Should you…?" headlines count 0.3×.
+- **The source:** Reuters, AP, Bloomberg, WSJ, CNBC and company press releases count most;
+  content sites less.
+- **How fresh it is:** a story counts half as much every 12 hours.
+
+Stories already sent are skipped, copies of the same story are merged, and each company gets one
+story (two if slots are left over). If a slot type has nothing good, its slot goes to the best of the rest.
+Each story shows why it's there, e.g. *"Your AAPL: 12.0% of portfolio (8.0% direct, 4.0% via VTI)"* (made-up numbers).
+Set `news: 0` in `config.yaml` to turn it off, or another number to change the count.
+
 ## Run it on GitHub instead (private repo, encrypted)
 
 Use this if your computer isn't always on at 5:30 pm. Your data moves to a **private** GitHub repo, where
@@ -125,7 +149,8 @@ How it works:
 ## Privacy
 
 - Data lives in `~/.local/share/investing-tools/portfolio/` (or `$PORTFOLIO_HOME`), **outside the repo**, readable only by you. Statements themselves are not copied there, only the parsed holdings.
-- The only network calls go to Yahoo Finance, and they send **ticker symbols only**.
+- The only network calls go to Yahoo Finance, and they send **ticker symbols only** (plus fixed
+  phrases like "stock market" for the news search).
 - The dashboard is a single local HTML file that loads nothing from the internet.
 - Notifications send a short summary (totals, moves, warnings) to the service you configure, and only when you configure one.
 

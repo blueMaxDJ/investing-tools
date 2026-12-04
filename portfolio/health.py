@@ -331,4 +331,7 @@ def summary_text(rep) -> str:
     if P.get("accounts"):
         L.append(f"📋 Plan: sell {_m(P['sell_total'])}, buy {_m(P['buy_total'])} across "
                  f"{len(P['accounts'])} account(s); est. taxable gain {_m(P['est_gain'])}")
+    if rep.get("news"):
+        L.append("📰 Top news:")
+        L += [f"  • {n['title']} ({n['publisher']}) [{n['why']}]\n    {n['link']}" for n in rep["news"]]
     return "\n".join(L)

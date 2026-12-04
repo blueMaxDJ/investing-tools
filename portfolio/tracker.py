@@ -70,6 +70,9 @@ targets: null
 
 # Daily notification (email / Telegram). Set up email with:  tracker.py email-setup
 notify: {}
+
+# Top finance news in the daily email (0 = off)
+news: 5
 """
 
 ACCOUNT_TYPES = ("taxable", "tax_deferred", "roth", "hsa")
@@ -395,6 +398,13 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None,
                          targets, day)
     import advice
     rep["plan"] = advice.recommend(positions, targets, _mf_path())
+    n_news = cfg.get("news", 5)                 # config.yaml: `news: 0` turns it off
+    if notify and n_news:
+        import news
+        try:
+            rep["news"] = news.top_news(positions, info, HOME / "cache", int(n_news))
+        except Exception as e:                   # noqa: BLE001  news must never stop the email
+            print(f"news: skipped ({type(e).__name__})")
     DASHBOARD.write_text(dashboard.render(rep, hist))
     os.chmod(DASHBOARD, 0o600)
     _write_json(HOME / "reports" / f"{day}.json", rep)
