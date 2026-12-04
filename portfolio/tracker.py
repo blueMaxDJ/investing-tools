@@ -6,6 +6,9 @@ Portfolio tracker: one view of every account, re-priced daily.
     python portfolio/tracker.py update            # daily: re-price, health check, dashboard, notify
     python portfolio/tracker.py open              # open the dashboard
     python portfolio/tracker.py accounts          # list accounts (to rename / set types)
+    python portfolio/tracker.py telegram-setup    # daily Telegram message from your own bot
+    python portfolio/tracker.py email-setup       # or a daily email (asks for an app password)
+    python portfolio/tracker.py notify-test       # send today's email / message now
 
 `sync` replaces your holdings with what the statements say (run it after you
 trade, with ALL your statements). `--merge` updates only the accounts in the
@@ -63,7 +66,7 @@ proxies: {}
 # Target allocation to compare against (default: the repo's strategy/targets.yaml)
 targets: null
 
-# Daily notification: none for now. Email / Telegram can be added here later.
+# Daily notification (email / Telegram). Set up email with:  tracker.py email-setup
 notify: {}
 """
 
@@ -71,6 +74,7 @@ ACCOUNT_TYPES = ("taxable", "tax_deferred", "roth", "hsa")
 TYPE_LABEL = {"taxable": "Taxable", "tax_deferred": "Tax-deferred (401k / IRA)",
               "roth": "Roth (tax-free)", "hsa": "HSA"}
 INSTITUTIONS = [
+    ("Gusto", r"gusto"), ("Guideline", r"guideline"),
     ("E*TRADE", r"e\*trade"), ("Morgan Stanley", r"morgan stanley"),
     ("Fidelity", r"fidelity|netbenefits"), ("Schwab", r"schwab"),
     ("Vanguard", r"vanguard"), ("Empower", r"empower"), ("Merrill", r"merrill"),
@@ -174,20 +178,7 @@ def sync(files: list[Path], merge: bool = False) -> dict:
     if not accounts:
         raise SystemExit("No accounts read. Nothing changed.")
 
-    # sleeves (same classification as the rebalancer) for strategy drift
-    mf = _mf_path()
-    targets = yaml.safe_load(_targets_path(cfg).read_text())
-    mf_top, mf_sec, mf_flags = rb.load_mf(mf, int(targets["rules"]["mf_top_n"]))
-    holdings = []
-    for a in accounts.values():
-        for h in a["holdings"]:
-            holdings.append(rb.Holding(**{k: v for k, v in h.items()
-                                          if k in rb.Holding.__dataclass_fields__}))
-    rb.classify(holdings, {"overrides": targets.get("overrides") or {}},
-                mf_top, mf_sec, mf_flags, {})
-    it = iter(holdings)
-    for a in accounts.values():
-        a["holdings"] = [asdict(next(it)) for _ in a["holdings"]]
+    classify(accounts, cfg)
 
     prev = load_current()
     if merge and prev:
@@ -204,6 +195,23 @@ def sync(files: list[Path], merge: bool = False) -> dict:
         mark = {True: "✓ reconciled", False: "✗ DOES NOT RECONCILE", None: "? no total to check"}
         print(f"  {name:<38} {key or '':<52} {mark.get(rec, rec)}")
     return snap
+
+
+def classify(accounts: dict, cfg: dict):
+    """Assign strategy sleeves (same rules as the rebalancer), in place."""
+    targets = yaml.safe_load(_targets_path(cfg).read_text())
+    mf_top, mf_sec, mf_flags = rb.load_mf(_mf_path(), int(targets["rules"]["mf_top_n"]))
+    holdings = []
+    for a in accounts.values():
+        for h in a["holdings"]:
+            holdings.append(rb.Holding(**{k: v for k, v in h.items()
+                                          if k in rb.Holding.__dataclass_fields__
+                                          and k not in ("sleeve", "split", "notes")}))
+    rb.classify(holdings, {"overrides": targets.get("overrides") or {}},
+                mf_top, mf_sec, mf_flags, {})
+    it = iter(holdings)
+    for a in accounts.values():
+        a["holdings"] = [asdict(next(it)) for _ in a["holdings"]]
 
 
 def _targets_path(cfg) -> Path:
@@ -243,9 +251,11 @@ def price_positions(snap: dict, cfg: dict, prices: pd.DataFrame | None = None):
     splits = prices.attrs.get("splits", {})
 
     positions, unpriced = [], []
+    names = account_names(accts, cfg)
     for a in accts.values():
         for h in a["holdings"]:
-            p = dict(h, account=a["key"], account_name=_acct_name(a, cfg),
+            p = dict(h, account=a["key"], account_name=names[a["key"]],
+                     account_id=(m.group() if (m := re.search(r"…\w+$", a["label"])) else ""),
                      account_type=_acct_type(a, cfg), institution=a["institution"])
             s = h["symbol"]
             if _priceable(h) and pd.notna(last.get(s)):
@@ -282,10 +292,36 @@ def price_positions(snap: dict, cfg: dict, prices: pd.DataFrame | None = None):
     return positions, prices, unpriced
 
 
+KINDS = [(r"\broth\b.*\b40[13]", "Roth 401(k)"), (r"\broth\b", "Roth IRA"),
+         (r"rollover", "Rollover IRA"), (r"\bsep\b", "SEP IRA"), (r"\bsimple\b", "SIMPLE IRA"),
+         (r"inherited|beneficiary", "Inherited IRA"), (r"\b401", "401(k)"), (r"\b403", "403(b)"),
+         (r"\b457", "457(b)"), (r"\bhsa\b|health savings", "HSA"), (r"traditional|\bira\b", "IRA"),
+         (r"joint", "Joint"), (r"trust", "Trust"), (r"custodial|utma|ugma", "Custodial"),
+         (r"individual", "Individual"), (r"brokerage|margin|cash account|trading", "Brokerage")]
+
+
+def short_name(institution: str, label: str) -> str:
+    """'E*TRADE', 'Self-Directed Brokerage Account …1234' → 'E*TRADE Brokerage'."""
+    kind = next((k for pat, k in KINDS if re.search(pat, label, re.I)),
+                re.sub(r"\s*…\w+$", "", label).strip())
+    return f"{institution} {kind}" if institution != "Unknown" else kind
+
+
+def account_names(accts: dict, cfg: dict) -> dict[str, str]:
+    """Short display name per account key; config.yaml names win; clashes get …1234."""
+    auto = {k: short_name(a["institution"], a["label"]) for k, a in accts.items()}
+    out = {}
+    for k, a in accts.items():
+        o = cfg["accounts"].get(k) or cfg["accounts"].get(a["label"]) or {}
+        name = auto[k]
+        if list(auto.values()).count(name) > 1 and (m := re.search(r"…\w+$", a["label"])):
+            name = f"{name} {m.group()}"
+        out[k] = o.get("name") or name
+    return out
+
+
 def _acct_name(a, cfg):
-    o = cfg["accounts"].get(a["key"]) or cfg["accounts"].get(a["label"]) or {}
-    return o.get("name") or (f"{a['institution']} · {a['label']}"
-                             if a["institution"] != "Unknown" else a["label"])
+    return account_names({a["key"]: a}, cfg)[a["key"]]
 
 
 def _acct_type(a, cfg):
@@ -330,6 +366,7 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None) -> dict:
     snap = load_current()
     if not snap:
         raise SystemExit("No holdings yet. Run:  tracker.py sync <statements…>")
+    classify(snap["accounts"], cfg)          # pick up rule / fund-list changes
     positions, prices, unpriced = price_positions(snap, cfg, prices)
     day = prices.index[-1].date().isoformat() if len(prices) else date.today().isoformat()
     hist = append_history(day, positions)
@@ -339,6 +376,8 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None) -> dict:
                        INFO_CACHE)
     rep = health.analyze(snap, positions, unpriced, series, prices.get("SPY"), info,
                          targets, day)
+    import advice
+    rep["plan"] = advice.recommend(positions, targets, _mf_path())
     DASHBOARD.write_text(dashboard.render(rep, hist))
     os.chmod(DASHBOARD, 0o600)
     _write_json(HOME / "reports" / f"{day}.json", rep)
@@ -347,8 +386,128 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None) -> dict:
     print(f"\nDashboard → {DASHBOARD}")
     if notify:
         import notify as nt
-        nt.send(cfg["notify"], text, DASHBOARD)
+        nt.send(cfg["notify"], text, DASHBOARD, rep)
     return rep
+
+
+# ── notifications ────────────────────────────────────────────────────────────
+
+SECRETS = HOME / "secrets"
+
+
+def _save_notify(section: str, value: dict):
+    """Write notify.<section> into config.yaml, keeping the rest of the file (and comments)."""
+    cfg = load_config()
+    notify = dict(cfg["notify"]) | {section: value}
+    block = yaml.safe_dump({"notify": notify}, sort_keys=False, default_flow_style=False)
+    text = CONFIG.read_text()
+    m = re.search(r"^notify:.*?(?=^\S|\Z)", text, re.M | re.S)
+    text = (text[:m.start()] + block + text[m.end():]) if m else text.rstrip() + "\n\n" + block
+    CONFIG.write_text(text)
+    os.chmod(CONFIG, 0o600)
+
+
+def _write_secret(name: str, value: str) -> Path:
+    SECRETS.mkdir(parents=True, exist_ok=True)
+    os.chmod(SECRETS, 0o700)
+    path = SECRETS / name
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(value.strip() + "\n")
+    os.chmod(path, 0o600)
+    return path
+
+
+def email_setup(user=None, to=None, host=None, port=None, password_stdin=False):
+    import getpass
+    import notify as nt
+    user = user or input("Your email address (sends the email): ").strip()
+    to = to or input(f"Send the daily email to [{user}]: ").strip() or user
+    dom = user.split("@")[-1].lower()
+    guess = nt.SMTP_HOSTS.get(dom)
+    if not host and not guess:
+        mx = _mx(dom)
+        if "google" in mx:
+            guess = ("smtp.gmail.com", 587)                 # Google Workspace
+        elif "outlook" in mx:
+            guess = ("smtp.office365.com", 587)             # Microsoft 365
+    host = host or (guess[0] if guess else input("SMTP server (e.g. smtp.gmail.com): ").strip())
+    port = int(port or (guess[1] if guess else 587))
+    if "gmail" in host:
+        print("\nGmail / Google Workspace needs an *app password* (not your normal password):\n"
+              "  1. Turn on 2-Step Verification for this Google account.\n"
+              "  2. Create one at https://myaccount.google.com/apppasswords (name it 'portfolio').\n"
+              "  3. Paste the 16 letters below (spaces are fine). It is stored only in\n"
+              f"     {SECRETS / 'smtp_password'} (readable only by you).\n")
+    pw = sys.stdin.readline() if password_stdin else getpass.getpass("App password: ")
+    pw = pw.replace(" ", "").strip()
+    if not pw:
+        raise SystemExit("No password given. Nothing changed.")
+    path = _write_secret("smtp_password", pw)
+    _save_notify("email", {"smtp_host": host, "smtp_port": port, "user": user, "to": to,
+                           "password_file": str(path), "attach_dashboard": True})
+    print(f"Saved email settings to {CONFIG}")
+    notify_test()
+
+
+def telegram_setup(token: str | None = None, token_stdin: bool = False, wait: int = 180):
+    import getpass
+    import time
+    import notify as nt
+    print("Telegram setup\n"
+          "  1. In Telegram, open @BotFather, send /newbot, pick a name and a username\n"
+          "     ending in 'bot'. BotFather replies with a token like 123456789:AAF...\n"
+          "  2. Paste the token below. It is stored only in\n"
+          f"     {SECRETS / 'telegram_token'} (readable only by you).\n")
+    token = (token or (sys.stdin.readline() if token_stdin else
+                       getpass.getpass("Bot token: "))).strip()
+    if not re.fullmatch(r"\d+:[\w-]{30,}", token):
+        raise SystemExit("That doesn't look like a bot token (digits:letters). Nothing changed.")
+    me = nt.tg_call(token, "getMe")
+    print(f"\nConnected to your bot @{me['username']}.\n"
+          f"  3. Now open https://t.me/{me['username']} in Telegram and press Start "
+          f"(or send it any message).\nWaiting up to {wait // 60} minutes …")
+    chat, offset, end = None, None, time.time() + wait
+    while time.time() < end and chat is None:
+        ups = nt.tg_call(token, "getUpdates", timeout=25,
+                         **({"offset": offset} if offset else {}))
+        for u in ups:
+            offset = u["update_id"] + 1
+            msg = u.get("message") or u.get("edited_message") or {}
+            if msg.get("chat", {}).get("type") == "private":
+                chat = msg["chat"]
+    if chat is None:
+        raise SystemExit("No message reached the bot. Run telegram-setup again and press Start.")
+    nt.tg_call(token, "getUpdates", offset=offset, timeout=0)      # mark messages as read
+    path = _write_secret("telegram_token", token)
+    _save_notify("telegram", {"bot_token_file": str(path), "chat_id": str(chat["id"]),
+                              "attach_dashboard": True})
+    print(f"Found your chat ({chat.get('first_name', '')}). Saved settings to {CONFIG}")
+    notify_test()
+
+
+def _mx(domain: str) -> str:
+    """Mail-server names for a domain (to recognise Google Workspace / Microsoft 365)."""
+    import subprocess
+    try:
+        out = subprocess.run(["dig", "+short", "MX", domain], capture_output=True,
+                             text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.lower()
+
+
+def notify_test():
+    """Send the notification for the latest report right now."""
+    import health
+    import notify as nt
+    cfg = load_config()
+    if not cfg["notify"]:
+        raise SystemExit("No notification configured. Run: tracker.py telegram-setup")
+    reports = sorted((HOME / "reports").glob("*.json"))
+    rep = json.loads(reports[-1].read_text()) if reports else update(notify=False)
+    if not nt.send(cfg["notify"], health.summary_text(rep), DASHBOARD, rep):
+        raise SystemExit(1)
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -364,6 +523,13 @@ def main(argv=None):
     u.add_argument("--no-notify", action="store_true")
     sub.add_parser("open", help="open the dashboard in your browser")
     sub.add_parser("accounts", help="list accounts with their type")
+    e = sub.add_parser("email-setup", help="set up the daily email (asks for an app password)")
+    e.add_argument("--user"); e.add_argument("--to")
+    e.add_argument("--smtp-host"); e.add_argument("--smtp-port", type=int)
+    e.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+    t = sub.add_parser("telegram-setup", help="set up the daily Telegram message")
+    t.add_argument("--token-stdin", action="store_true", help="read the bot token from stdin")
+    sub.add_parser("notify-test", help="send the latest report by email / Telegram now")
     args = ap.parse_args(argv)
 
     if args.cmd == "sync":
@@ -379,11 +545,18 @@ def main(argv=None):
     elif args.cmd == "accounts":
         cfg = load_config()
         snap = load_current() or {"accounts": {}}
+        names = account_names(snap["accounts"], cfg)
         for a in snap["accounts"].values():
             tot = sum(h["value"] for h in a["holdings"])
-            print(f"  {a['key']:<55} {_acct_type(a, cfg):<13} as of {a['as_of']}  "
-                  f"${tot:,.0f}")
+            print(f"  {names[a['key']]:<24} {_acct_type(a, cfg):<13} as of {a['as_of']}  "
+                  f"${tot:>12,.0f}   key: {a['key']}")
         print(f"\nRename or change types in {CONFIG}")
+    elif args.cmd == "email-setup":
+        email_setup(args.user, args.to, args.smtp_host, args.smtp_port, args.password_stdin)
+    elif args.cmd == "telegram-setup":
+        telegram_setup(token_stdin=args.token_stdin)
+    elif args.cmd == "notify-test":
+        notify_test()
 
 
 if __name__ == "__main__":

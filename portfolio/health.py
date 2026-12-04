@@ -58,7 +58,8 @@ def analyze(snap, positions, unpriced, series: pd.Series, spy: pd.Series | None,
             "name": p["account_name"], "type": p["account_type"],
             "institution": p["institution"], "value": 0.0, "day_change": 0.0,
             "as_of": snap["accounts"][p["account"]]["as_of"],
-            "reconciled": snap["accounts"][p["account"]]["reconciled"], "n": 0})
+            "reconciled": snap["accounts"][p["account"]]["reconciled"], "n": 0,
+            "id": p.get("account_id", "")})
         a["value"] += p["value_now"]; a["day_change"] += p["day_change"]; a["n"] += 1
     by_type: dict[str, float] = {}
     for a in accounts.values():
@@ -178,19 +179,22 @@ def analyze(snap, positions, unpriced, series: pd.Series, spy: pd.Series | None,
     def add(area, status, title, detail=""):
         checks.append(dict(area=area, status=status, title=title, detail=detail))
 
-    biggest = top[0] if top else None
+    # Index and other funds are already spread over many companies, so the
+    # concentration checks look at single stocks only.
+    stocks = [c for c in top if c["is_stock"]]
+    biggest = stocks[0] if stocks else None
     if biggest and biggest["pct"] > 10:
         add("Concentration", "alert", f"{biggest['symbol']} is {biggest['pct']:.1f}% of everything",
             "One company above 10% means a single bad year for it hurts the whole portfolio.")
-    over = [c for c in top if c["is_stock"] and c["pct"] > R["single_stock_cap_pct"]]
+    over = [c for c in stocks if c["pct"] > R["single_stock_cap_pct"]]
     if over:
         add("Concentration", "warn" if not biggest or biggest["pct"] <= 10 else "alert",
             f"{len(over)} stock(s) above the {R['single_stock_cap_pct']}% cap",
             ", ".join(f"{c['symbol']} {c['pct']:.1f}%" for c in over))
-    top5 = sum(c["pct"] for c in top[:5])
+    top5 = sum(c["pct"] for c in stocks[:5])
     if top5 > 50:
-        add("Concentration", "warn", f"Top 5 holdings are {top5:.0f}% of the portfolio",
-            ", ".join(c["symbol"] for c in top[:5]))
+        add("Concentration", "warn", f"Top 5 stocks are {top5:.0f}% of the portfolio",
+            ", ".join(c["symbol"] for c in stocks[:5]))
     if not over and (not biggest or biggest["pct"] <= 10) and top5 <= 50:
         add("Concentration", "ok", "No single position dominates")
 
@@ -267,7 +271,7 @@ def analyze(snap, positions, unpriced, series: pd.Series, spy: pd.Series | None,
     if drifted:
         add("Strategy", "warn", f"{len(drifted)} of {len(rb.TARGET_SLEEVES)} strategy sleeves "
             f"are outside the ±{R['drift_band_pp']}-point band",
-            "Run the rebalancer for a tax-aware plan.")
+            "See Recommendations for a tax-aware plan.")
 
     penalty = {"alert": 12, "warn": 5}
     score = max(0, 100 - sum(penalty.get(c["status"], 0) for c in checks))
@@ -323,4 +327,8 @@ def summary_text(rep) -> str:
     for c in rep["checks"]:
         if c["status"] in ("alert", "warn"):
             L.append(f"{icon[c['status']]} {c['title']}")
+    P = rep.get("plan") or {}
+    if P.get("accounts"):
+        L.append(f"📋 Plan: sell {_m(P['sell_total'])}, buy {_m(P['buy_total'])} across "
+                 f"{len(P['accounts'])} account(s); est. taxable gain {_m(P['est_gain'])}")
     return "\n".join(L)

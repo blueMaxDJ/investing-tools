@@ -51,6 +51,20 @@ th{color:var(--muted);font-weight:500;font-size:12.5px}td.n,th.n{text-align:righ
 #tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font-size:12.5px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 select{max-width:100%;min-width:0;font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
 .foot{color:var(--muted);font-size:12.5px;margin-top:18px}
+details.grp{border:1px solid var(--border);border-radius:8px;margin:8px 0}
+details.grp>summary{cursor:pointer;list-style:none;padding:9px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+details.grp>summary::-webkit-details-marker{display:none}
+details.grp>summary::before{content:"▸";color:var(--muted);display:inline-block;transition:transform .15s}
+details.grp[open]>summary::before{transform:rotate(90deg)}
+details.grp>.tw{padding:0 12px 10px}
+.nm{font-weight:600}.sr{margin-left:auto;font-variant-numeric:tabular-nums;text-align:right}
+.act{font-size:11.5px;font-weight:650;padding:1px 7px;border-radius:9px;background:var(--grid);color:var(--muted)}
+.act.SELL{color:var(--down);background:color-mix(in srgb,var(--down) 13%,transparent)}
+.act.BUY{color:var(--up);background:color-mix(in srgb,var(--up) 13%,transparent)}
+td.why{white-space:normal;min-width:260px;color:var(--muted);font-size:13px}
+.btn{border:1px solid var(--border);background:none;color:var(--muted);border-radius:6px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}
+.stats{display:flex;flex-wrap:wrap;gap:6px 26px;margin:2px 0 6px}.stats b{font-size:17px;font-variant-numeric:tabular-nums}
+.stats .k{color:var(--muted);font-size:12px}.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 </style></head><body><div class="wrap">
 <h1>Portfolio · <span id="day"></span></h1>
 <div class="hero">
@@ -69,6 +83,9 @@ select{max-width:100%;min-width:0;font:inherit;font-size:13px;color:var(--text);
   <svg id="chart"></svg><div class="legend"><i style="background:var(--c1)"></i>Your holdings<i style="background:var(--spy)"></i>S&amp;P 500 (same start)</div></div>
  <div class="card s4"><h2>Health checks</h2><ul class="checks" id="checks"></ul></div>
 
+ <div class="card s12" id="reccard"><div class="head"><h2 style="margin:0">Recommendations <span class="muted" style="font-weight:400;font-size:12px">tax-aware steps toward your target mix, by account</span></h2>
+  <button class="btn" data-all="#rec">Collapse all</button></div><div id="recsum"></div><div id="rec"></div></div>
+
  <div class="card s4"><h2>Asset mix</h2><div class="bars" id="classes"></div></div>
  <div class="card s4"><h2>Account types</h2><div class="bars" id="types"></div>
    <h2 style="margin-top:16px">Sectors (single stocks)</h2><div class="bars" id="sectors"></div></div>
@@ -77,7 +94,8 @@ select{max-width:100%;min-width:0;font:inherit;font-size:13px;color:var(--text);
  <div class="card s6"><h2>Accounts</h2><div class="tw"><table id="accounts"></table></div></div>
  <div class="card s6"><h2>Largest holdings <span class="muted" style="font-weight:400;font-size:12px">combined across accounts</span></h2><div class="tw"><table id="top"></table></div></div>
 
- <div class="card s12"><div class="head"><h2 style="margin:0">All positions</h2><select id="acctsel"></select></div><div class="tw"><table id="pos"></table></div></div>
+ <div class="card s12"><div class="head"><h2 style="margin:0">All positions <span class="muted" style="font-weight:400;font-size:12px">click an account to expand</span></h2>
+  <button class="btn" data-all="#pos">Expand all</button></div><div id="pos"></div></div>
 </div>
 <p class="foot">* Performance of the holdings you have today, as if held all period (deposits and trades don't distort it).
 Prices from Yahoo Finance; share counts from your statements. Generated on this computer; nothing here is uploaded. Not financial advice.</p>
@@ -122,26 +140,63 @@ bars("#drift", R.drift.map(d => ({label: d.label, pct: d.pct, target: d.target,
   color: Math.abs(d.pct - d.target) > 5 ? "var(--warn)" : "var(--c1)"})));
 
 $("#accounts").innerHTML = `<tr><th>Account</th><th>Type</th><th class="n">Value</th><th class="n">Today</th><th>Statement</th></tr>` +
-  R.accounts.map(a => `<tr><td>${esc(a.name)}</td><td><span class="chip">${TYPE[a.type] || a.type}</span></td><td class="n">${m(a.value)}</td>
+  R.accounts.map(a => `<tr><td>${esc(a.name)} <span class="muted" style="font-size:12px">${esc(a.id || "")}</span></td><td><span class="chip">${TYPE[a.type] || a.type}</span></td><td class="n">${m(a.value)}</td>
   <td class="n ${cls(a.day_change)}">${a.day_change >= 0 ? "+" : ""}${m(a.day_change)}</td><td>${esc(a.as_of)}${a.reconciled === false ? " ⚠️" : ""}</td></tr>`).join("");
 $("#top").innerHTML = `<tr><th>Holding</th><th class="n">Value</th><th class="n">%</th><th class="n">Today</th><th class="n">Gain</th></tr>` +
   R.top.slice(0, 12).map(c => `<tr><td title="${esc(c.desc)}"><b>${esc(c.symbol)}</b> <span class="muted">${esc(c.desc.slice(0, 22))}</span></td>
   <td class="n">${m(c.value)}</td><td class="n">${c.pct.toFixed(1)}%</td><td class="n ${cls(c.day_pct)}">${pc(c.day_pct)}</td>
   <td class="n ${c.cost_known ? cls(c.value - c.cost) : ""}">${c.cost_known ? m(c.value - c.cost) : "–"}</td></tr>`).join("");
 
-const accts = [...new Set(R.positions.map(p => p.account))];
-$("#acctsel").innerHTML = `<option value="">All accounts</option>` + accts.map(a => `<option>${esc(a)}</option>`).join("");
-function posTable() {
-  const f = $("#acctsel").value, rows = R.positions.filter(p => !f || p.account === f);
-  $("#pos").innerHTML = `<tr><th>Symbol</th><th>Description</th><th>Account</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Value</th><th class="n">Today</th><th class="n">Gain</th><th>Priced from</th></tr>` +
-   rows.map(p => `<tr><td><b>${esc(p.symbol)}</b>${p.note ? ` <span title="${esc(p.note)}">✂️</span>` : ""}</td><td>${esc(p.desc.slice(0, 34))}</td><td>${esc(p.account)}</td>
-    <td class="n">${p.qty != null ? (+p.qty).toLocaleString("en-US", {maximumFractionDigits: 3}) : ""}</td>
-    <td class="n">${p.price != null ? "$" + (+p.price).toFixed(2) : ""}</td><td class="n">${m(p.value)}</td>
-    <td class="n ${cls(p.day_change)}">${p.day_change ? (p.day_change >= 0 ? "+" : "") + m(p.day_change) : ""}</td>
-    <td class="n ${p.cost != null ? cls(p.value - p.cost) : ""}">${p.cost != null ? m(p.value - p.cost) : ""}</td>
-    <td><span class="chip">${esc(p.priced)}</span></td></tr>`).join("");
+const sgn = x => (x >= 0 ? "+" : "") + m(x);
+const shr = x => x != null ? (+x).toLocaleString("en-US", {maximumFractionDigits: 3}) : "";
+const posBy = {};
+R.positions.forEach(p => (posBy[p.account] ||= []).push(p));
+$("#pos").innerHTML = R.accounts.map(a => {
+  const rows = posBy[a.name] || [];
+  return `<details class="grp"><summary><span class="nm">${esc(a.name)}</span><span class="chip">${TYPE[a.type] || a.type}</span>
+   <span class="muted" style="font-size:12.5px">${rows.length} position${rows.length === 1 ? "" : "s"}</span>
+   <span class="sr">${m(a.value)} <span class="${cls(a.day_change)}" style="font-size:12.5px">${sgn(a.day_change)}</span></span></summary>
+   <div class="tw"><table><tr><th>Symbol</th><th>Description</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Value</th><th class="n">% of acct</th><th class="n">Today</th><th class="n">Gain</th><th>Priced from</th></tr>` +
+   rows.map(p => `<tr><td><b>${esc(p.symbol)}</b>${p.note ? ` <span title="${esc(p.note)}">✂️</span>` : ""}</td><td>${esc(p.desc.slice(0, 34))}</td>
+    <td class="n">${shr(p.qty)}</td><td class="n">${p.price != null ? "$" + (+p.price).toFixed(2) : ""}</td><td class="n">${m(p.value)}</td>
+    <td class="n">${a.value ? (p.value / a.value * 100).toFixed(1) + "%" : ""}</td>
+    <td class="n ${cls(p.day_change)}">${p.day_change ? sgn(p.day_change) : ""}</td>
+    <td class="n ${p.cost != null ? cls(p.value - p.cost) : ""}">${p.cost != null ? sgn(p.value - p.cost) : ""}</td>
+    <td><span class="chip">${esc(p.priced)}</span></td></tr>`).join("") + `</table></div></details>`;
+}).join("");
+
+// ── recommendations ──
+const P = R.plan || {};
+if (!P.accounts) $("#reccard").style.display = "none";
+else {
+  $("#recsum").innerHTML = `<div class="stats">
+   <div><div class="k">Sell</div><b>${m(P.sell_total)}</b></div><div><div class="k">Buy</div><b>${m(P.buy_total)}</b></div>
+   <div><div class="k">Est. taxable gain this year</div><b>${m(P.est_gain)}</b> <span class="muted" style="font-size:12px">budget ${m(P.gain_budget)}/yr${P.losses_harvested > 1 ? ` + ${m(P.losses_harvested)} losses harvested` : ""}</span></div></div>`;
+  const recRows = rows => `<table><tr><th>Action</th><th>Symbol</th><th class="n">Amount</th><th class="n">≈ Shares</th><th class="n">Taxable gain</th><th>Why</th></tr>` +
+    rows.map(r => `<tr><td><span class="act ${r.action.split(" ")[0]}">${esc(r.action)}</span></td><td><b>${esc(r.symbol)}</b></td>
+     <td class="n">${m(r.amount)}</td><td class="n">${shr(r.shares)}</td>
+     <td class="n ${r.est_gain != null ? (r.est_gain > 0 ? "down" : "up") : ""}">${r.est_gain != null ? sgn(r.est_gain) : ""}</td>
+     <td class="why">${esc(r.why)}</td></tr>`).join("") + `</table>`;
+  let h = P.accounts.map(a => `<details class="grp" open><summary><span class="nm">${esc(a.name)}</span><span class="chip">${TYPE[a.type] || a.type}</span>
+    <span class="muted" style="font-size:12.5px">${a.actions.length} step${a.actions.length === 1 ? "" : "s"}</span>
+    <span class="sr">${a.sell ? `<span class="down">sell ${m(a.sell)}</span>` : ""}${a.sell && a.buy ? " · " : ""}${a.buy ? `<span class="up">buy ${m(a.buy)}</span>` : ""}</span></summary>
+    <div class="tw">${recRows(a.actions)}</div></details>`).join("");
+  if (P.later && P.later.length) h += `<details class="grp"><summary><span class="nm">Trim in later years</span>
+    <span class="muted" style="font-size:12.5px">${P.later.length} over-cap stock${P.later.length === 1 ? "" : "s"}, sold a bit each year to spread out the tax</span>
+    <span class="sr">${m(P.later.reduce((t, x) => t + x.amount, 0))}</span></summary><div class="tw"><table>
+    <tr><th>Symbol</th><th>Account</th><th class="n">Still to sell</th><th>Why</th></tr>` + P.later.map(x => `<tr><td><b>${esc(x.symbol)}</b></td><td>${esc(x.account)}</td>
+    <td class="n">${m(x.amount)}</td><td class="why">${esc(x.why)}</td></tr>`).join("") + `</table></div></details>`;
+  if (P.hold && P.hold.length) h += `<details class="grp"><summary><span class="nm">Hold for now</span>
+    <span class="muted" style="font-size:12.5px">${P.hold.length} position${P.hold.length === 1 ? "" : "s"} outside the strategy, kept to avoid taxes</span>
+    <span class="sr">${m(P.hold.reduce((t, x) => t + x.value, 0))}</span></summary><div class="tw"><table>
+    <tr><th>Symbol</th><th>Account</th><th class="n">Value</th><th>Why</th></tr>` + P.hold.map(x => `<tr><td><b>${esc(x.symbol)}</b></td><td>${esc(x.account)}</td>
+    <td class="n">${m(x.value)}</td><td class="why">${esc(x.why)}</td></tr>`).join("") + `</table></div></details>`;
+  $("#rec").innerHTML = h + `<p class="note">From the rules in strategy/targets.yaml (5% cap per stock, yearly gain budget, ${P.cash_buffer_pct}% cash buffer).
+   Before selling at a loss, don't buy the same security back within 30 days (wash-sale rule). Amounts use today's prices. Not financial advice.</p>`;
 }
-$("#acctsel").onchange = posTable; posTable();
+document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
+  const ds = document.querySelectorAll(b.dataset.all + " details"), open = b.textContent.startsWith("Expand");
+  ds.forEach(d => d.open = open); b.textContent = open ? "Collapse all" : "Expand all"; });
 
 // ── chart ──
 let range = "all";

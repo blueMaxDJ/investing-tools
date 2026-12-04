@@ -71,13 +71,18 @@ def _reg(sleeve, tickers):
 _reg("us_core", "VTI VOO SPY IVV ITOT SCHB SCHX SPLG VV SCHK IWB IWV VONE VTHR "
                 "QQQ QQQM VUG VTV SCHG SCHD IWF IWD RSP DIA MGK MGC VOOG VOOV "
                 "IJH IJR VO VB VXF SCHA SCHM MDY IWM IWR SPTM VIG DGRO FXAIX FSKAX "
-                "SWPPX SWTSX VFIAX VTSAX VFINX FZROX FNILX")
+                "SWPPX SWTSX VFIAX VTSAX VFINX FZROX FNILX "
+                # small / mid / extended-market index funds (mostly 401k menus)
+                "VSMAX VIMAX VEXAX VSIAX VSGAX VTSMX VIGAX VVIAX VLCAX FSMAX FSMDX "
+                "FSSNX FZIPX FZIMX FSKTX SWSSX SWMCX VSTCX")
 _reg("intl_core", "VXUS IXUS VEA VWO IEFA IEMG EFA EEM SCHF SPDW VEU ACWX SCHE "
                   "VSS SCZ FZILX FTIHX VTIAX VTMGX VEMAX SWISX IXUS EWJ EWG EWU INDA "
-                  "MCHI FXI EWZ EWC EWA")
+                  "MCHI FXI EWZ EWC EWA FSPSX FSGGX FTIPX VTSNX VFWAX VTMNX VGTSX "
+                  "SWISX VDIPX FPADX VEMRX")
 _reg("bonds", "BND AGG IEF TLT GOVT VGIT VGLT SCHZ IUSB BNDX VGSH SCHO SCHR SPTL "
               "SPTI EDV ZROZ TIP SCHP VTIP STIP LQD VCIT VCSH MUB VTEB IGSB IGIB "
-              "SHY BSV BIV BLV VBTLX FXNAX SWAGX FBND JPST MINT")
+              "SHY BSV BIV BLV VBTLX FXNAX SWAGX FBND JPST MINT VBIRX VBILX VBLAX "
+              "FUAMX FIPDX VTABX VAIPX VTAPX FNBGX FSHBX")
 _reg("value_quality", "QVAL IVAL VLUE QUAL AVUV AVDV DFSV DFAT VFVA VFQY COWZ "
                       "RPV SPHQ SYLD DEEP JQUA AVLV")
 _reg("momentum", "MTUM QMOM IMOM SPMO JMOM VFMO PDP XMMO")
@@ -395,6 +400,10 @@ def _parse_ms_pdf(path: Path) -> list[Statement] | None:
                                           r"individual|custodial", t.group(1), re.I)),
                             "Brokerage Account")
                 kind = re.sub(r"^(Statement|Client)\s+", "", kind)
+                ira = re.search(re.escape(kind) + r"(?:.*\n){1,3}?\s*((?:Roth|Traditional|Rollover|SEP|"
+                                r"SIMPLE|Inherited|Beneficiary)\s+IRA)\b", text)
+                if ira:                              # "Self-Directed Retirement Account / Roth IRA"
+                    kind = ira.group(1)
                 last4 = re.sub(r"\D", "", num)[-4:]
                 accts[num] = {"label": f"{kind} …{last4}",
                               "holdings": [], "total": None}
@@ -448,11 +457,198 @@ def _parse_ms_pdf(path: Path) -> list[Statement] | None:
     return out
 
 
+# Fidelity "Investment Report" PDF (one report can hold several accounts). Example
+# (fake numbers):
+#   Account # 123-456789
+#   JANE Q SAMPLE - ROLLOVER IRA
+#   FIDELITY ZERO TOTAL MARKET INDEX $9,000.00 400.000 $25.0000 $10,000.00 $8,000.00 $2,000.00 $90.00
+#   (FZROX) 0.900%
+#   Total Holdings $10,000.00 ...
+_D = r"\$?-?[\d,]+\.\d{2}"
+FID_HDR = re.compile(r"INVESTMENT REPORT[\s\S]{0,400}?Fidelity|Fidelity[\s\S]*INVESTMENT REPORT")
+FID_ACCT = re.compile(r"^Account #\s*([A-Z0-9][A-Z0-9\-]{5,})$")
+FID_POS = re.compile(rf"^(?P<name>[A-Z0-9][A-Z0-9 .,&'/\-]*?)\s+(?P<beg>{_D}|-|--|unavailable)\s+"
+                     rf"(?P<qty>-?[\d,]+\.\d{{3}})\s+\$?(?P<px>[\d,]+\.\d{{2,5}})\s+"
+                     rf"(?P<end>{_D})(?P<rest>.*)$")
+FID_SYM = re.compile(r"\(([A-Z][A-Z0-9.]{0,9})\)")
+FID_TOTAL = re.compile(rf"^Total Holdings\s+(?P<v>{_D})")
+FID_DATE = re.compile(r"^[A-Z][a-z]+ \d{1,2}, \d{4} - ([A-Z][a-z]+ \d{1,2}, \d{4})$", re.M)
+CORE_MMF = {"SPAXX", "FDRXX", "FZFXX", "SPRXX", "FCASH", "VMFXX", "SWVXX"}
+_UPPER = {"IRA", "TOD", "HSA", "SEP", "JTWROS", "UTMA", "UGMA", "401K", "403B"}
+
+
+def _title(s: str) -> str:
+    return " ".join(w if w.upper() in _UPPER and w == w.upper() else w.capitalize()
+                    for w in s.split())
+
+
+def _pdf_text(path: Path) -> str:
+    import pdfplumber
+    with pdfplumber.open(path) as pdf:
+        return "\n".join(p.extract_text() or "" for p in pdf.pages)
+
+
+def _parse_fidelity_report(path: Path, text: str) -> list[Statement] | None:
+    if not (FID_HDR.search(text[:3000]) and re.search(r"^Account #", text, re.M)):
+        return None
+    m = FID_DATE.search(text)
+    d = pd.to_datetime(m.group(1), format="%B %d, %Y", errors="coerce") if m else None
+    as_of, is_file_date = (d.date().isoformat(), False) if d is not None and pd.notna(d) \
+        else _find_date(text, path)
+
+    accts: dict[str, dict] = {}
+    cur, in_hold, in_funds, want_label, pending = None, False, False, False, None
+
+    def finish(sym):
+        nonlocal pending
+        name, n, rest = pending
+        pending = None
+        toks = rest.split()
+        nums = [_num(t) for t in toks]
+        cost = nums[0] if len(re.findall(rf"{_D}|not applicable|-|--|unknown", rest)) >= 3 else None
+        if sym in CORE_MMF:
+            cur["holdings"].append(Holding(cur["label"], False, "CASH", f"{name} ({sym})",
+                                           None, None, n["end"], None))
+        else:
+            cur["holdings"].append(Holding(cur["label"], False, sym, name, n["qty"], n["px"],
+                                           n["end"], cost, is_fund=in_funds))
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if (am := FID_ACCT.match(line)):
+            num = am.group(1)
+            last4 = re.sub(r"\D", "", num)[-4:]
+            if num not in accts:
+                accts[num] = {"label": f"Account …{last4}", "holdings": [], "total": None,
+                              "last4": last4}
+            cur, want_label, in_hold, pending = accts[num], True, False, None
+            continue
+        if cur is None:
+            continue
+        if want_label and " - " in line:            # "OWNER NAME - ROLLOVER IRA"
+            kind = _title(" ".join(line.split(" - ")[1:]).replace(" - ", " "))
+            cur["label"] = f"{kind} …{cur['last4']}"
+            want_label = False
+            continue
+        if line == "Holdings":
+            in_hold = True
+            continue
+        if line in ("Activity", "Account Summary") or line.startswith("Estimated Cash Flow"):
+            in_hold, pending = False, None
+            continue
+        if not in_hold:
+            continue
+        if re.match(r"^(Mutual Funds|Exchange Traded Products|Exchange Traded Funds)$", line):
+            in_funds = True
+            continue
+        if re.match(r"^(Stocks|Core Account|Bonds|Other)$", line):
+            in_funds = False
+            continue
+        if (tm := FID_TOTAL.match(line)):
+            cur["total"] = _num(tm.group("v"))
+            continue
+        if pending and (sm := FID_SYM.search(line)):
+            extra = line[:sm.start()].strip()
+            if extra and not re.search(r"\d", extra):
+                pending = (f"{pending[0]} {extra}", pending[1], pending[2])
+            finish(sm.group(1))
+            continue
+        if (pm := FID_POS.match(line)) and not line.startswith("Total"):
+            n = {k: _num(pm.group(k)) for k in ("qty", "px", "end")}
+            name = pm.group("name").strip()
+            if (sm := FID_SYM.search(name)):        # symbol on the same line
+                pending = (name[:sm.start()].strip(), n, pm.group("rest"))
+                finish(sm.group(1))
+            else:
+                pending = (name, n, pm.group("rest"))
+            continue
+
+    out = []
+    for a in accts.values():
+        if a["holdings"]:
+            tax = bool(TAX_ADV_RE.search(a["label"]))
+            for h in a["holdings"]:
+                h.account, h.tax_advantaged = a["label"], tax
+            out.append(Statement(path, a["label"], tax, a["holdings"], a["total"],
+                                 as_of, is_file_date))
+    return out or None
+
+
+# Gusto (Guideline) 401(k) quarterly statement. Fund table, fake numbers:
+#   FUND START BOUGHT SOLD INCOME ACTIVITY END
+#   VTSAX
+#   $1,000.00 $1,200.00
+#   Vanguard Total Stock $150.00 -$5.00 $10.00 $45.00
+#   10.000 shares 11.000 shares
+#   Market Index Fund Admiral Shares
+#   Total $1,000.00 ... $1,200.00
+GUSTO_HDR = re.compile(r"^FUND START BOUGHT SOLD INCOME ACTIVITY END$", re.M)
+GUSTO_TICK = re.compile(r"^([A-Z]{3,6})(?:\s+(\$.*))?$")
+_AMT = r"-?\$[\d,]+\.\d\d"
+
+
+def _parse_gusto_pdf(path: Path, text: str) -> list[Statement] | None:
+    if not (re.search(r"gusto|guideline", text, re.I) and GUSTO_HDR.search(text)):
+        return None
+    m = re.search(r"ACCOUNT BALANCE AS OF (\d{4}-\d{2}-\d{2})", text)
+    if m:
+        as_of, is_file_date = m.group(1), False
+    elif (q := re.search(r"Quarterly Statement Q([1-4]) (\d{4})", text)):
+        as_of = (pd.Timestamp(int(q.group(2)), 3 * int(q.group(1)), 1)
+                 + pd.offsets.MonthEnd(0)).date().isoformat()
+        is_file_date = False
+    else:
+        as_of, is_file_date = _find_date(text, path)
+    acct = re.search(r"ACCOUNT PARTICIPANT DATE RANGE PLAN\s*\n\s*(\S+)", text)
+    last4 = re.sub(r"\D", "", acct.group(1))[-4:] if acct else ""
+    label = f"401(k) Plan …{last4}" if last4 else "401(k) Plan"
+
+    body = text[GUSTO_HDR.search(text).end():]
+    blocks, total = [], None
+    for line in body.splitlines():
+        line = line.strip()
+        if line.startswith("Total "):
+            amts = re.findall(_AMT, line)
+            total = _num(amts[-1]) if amts else None
+            break
+        if (tm := GUSTO_TICK.match(line)):
+            blocks.append({"sym": tm.group(1), "lines": [tm.group(2) or ""]})
+        elif blocks:
+            blocks[-1]["lines"].append(line)
+
+    holdings = []
+    for b in blocks:
+        value = next((_num(a[1]) for a in (re.findall(_AMT, l) for l in b["lines"])
+                      if len(a) == 2), None)
+        shares = re.findall(r"([\d,]+\.\d+) shares", " ".join(b["lines"]))
+        qty = _num(shares[-1]) if shares else None
+        name = " ".join(re.sub(rf"{_AMT}|[\d,]+\.\d+ shares|\s-\s|^-\s", " ", l).strip()
+                        for l in b["lines"] if re.search(r"[a-z]", l))
+        name = re.sub(r"\s+", " ", name).strip() or b["sym"]
+        if value is None:
+            continue
+        if b["sym"] in CORE_MMF:
+            holdings.append(Holding(label, True, "CASH", f"{name} ({b['sym']})",
+                                    None, None, value, None))
+        else:
+            holdings.append(Holding(label, True, b["sym"], name, qty,
+                                    round(value / qty, 4) if qty else None, value, None,
+                                    is_fund=True))
+    if not holdings:
+        return None
+    return [Statement(path, label, True, holdings, total, as_of, is_file_date)]
+
+
 def parse_statement(path: Path) -> list[Statement]:
     if path.suffix.lower() == ".pdf":
         ms = _parse_ms_pdf(path)
         if ms is not None:
             return ms
+        text = _pdf_text(path)
+        for parser in (_parse_fidelity_report, _parse_gusto_pdf):
+            got = parser(path, text)
+            if got is not None:
+                return got
     rows, text = _rows_from_file(path)
     as_of, is_file_date = _find_date(text, path)
     default_account = _find_account(rows, path.stem)

@@ -94,6 +94,108 @@ def test_split_after_statement_and_price_mismatch():
     assert "INTC" in detail and "AAPL" not in detail, detail
 
 
+def test_short_names_and_plan():
+    snap = tracker.sync(FILES + [FX / "fidelity_report_like.pdf", FX / "gusto_401k_like.pdf"])
+    names = tracker.account_names(snap["accounts"], tracker.load_config())
+    assert set(names.values()) >= {"Fidelity Rollover IRA", "Gusto 401(k)", "Schwab Roth IRA",
+                                   "Fidelity Individual …5678",      # same short name twice:
+                                   "Fidelity Individual …8777"}, names  # last digits added
+    assert tracker.short_name("E*TRADE", "Self-Directed Brokerage Account …1234") == "E*TRADE Brokerage"
+    assert tracker.short_name("E*TRADE", "Roth IRA …1234") == "E*TRADE Roth IRA"
+    syms = ["AAPL", "INTC", "VOO", "VTI", "VXUS", "BND", "TQQQ", "MTUM", "DBMF", "SMPL",
+            "ABUF", "SPY", "FZROX", "VTSAX", "VTMGX", "EXA"]
+    rep = tracker.update(notify=False, prices=fake_prices(syms))
+    P = rep["plan"]
+    assert P["accounts"] and P["buy_total"] > 0
+    for a in P["accounts"]:
+        for r in a["actions"]:
+            assert r["amount"] >= 50, r
+            if "401(k)" in a["name"] and r["action"] == "BUY":      # plan menu only
+                assert r["symbol"] in ("VTSAX", "VTMGX"), r
+    taxable_buys = {r["symbol"] for a in P["accounts"] if a["type"] == "taxable"
+                    for r in a["actions"] if r["action"] == "BUY"}
+    assert "BND" not in taxable_buys or not any(               # bonds go to an IRA when it can
+        a["type"] == "tax_deferred" and any(r["symbol"] == "FZROX" for r in a["actions"])
+        for a in P["accounts"]), P
+    html = (Path(TMP) / "dashboard.html").read_text()
+    assert "Recommendations" in html and '"plan"' in html
+
+
+def test_email_setup_and_send(monkeypatch=None):
+    import io
+    import smtplib
+    sent = {}
+
+    class FakeSMTP:                                   # records instead of sending
+        def __init__(self, host, port, timeout=None): sent["server"] = (host, port)
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): sent["tls"] = True
+        def login(self, u, p): sent["login"] = (u, p)
+        def send_message(self, m): sent["msg"] = m
+
+    real, smtplib.SMTP = smtplib.SMTP, FakeSMTP
+    real_stdin, sys.stdin = sys.stdin, io.StringIO("abcd efgh ijkl mnop\n")
+    try:
+        tracker.sync(FILES)
+        tracker.update(notify=False, prices=fake_prices(["AAPL", "VOO", "VTI", "VXUS", "SPY"]))
+        tracker.email_setup("me@example.com", None or "me@example.com", "smtp.gmail.com", 587,
+                            password_stdin=True)
+    finally:
+        smtplib.SMTP, sys.stdin = real, real_stdin
+    assert sent["server"] == ("smtp.gmail.com", 587) and sent["tls"]
+    assert sent["login"] == ("me@example.com", "abcdefghijklmnop")     # spaces removed
+    secret = Path(TMP) / "secrets" / "smtp_password"
+    assert oct(secret.stat().st_mode & 0o777) == "0o600"
+    cfg = tracker.CONFIG.read_text()
+    assert "abcdefgh" not in cfg and "password_file" in cfg            # secret not in config
+    assert "# Rename accounts" in cfg                                  # comments kept
+    msg = sent["msg"]
+    assert msg["Subject"].startswith("Portfolio $") and "health" in msg["Subject"]
+    parts = {p.get_content_type() for p in msg.walk()}
+    assert {"text/plain", "text/html"} <= parts
+    assert any(p.get_filename() and p.get_filename().endswith(".html") for p in msg.walk())
+    body = next(p for p in msg.walk() if p.get_content_type() == "text/html"
+                and not p.get_filename()).get_content()
+    assert "<script" not in body and "Accounts" in body
+
+
+def test_telegram_setup_and_send():
+    import io
+    import notify
+    calls = []
+
+    def fake(token, method, files=None, **kw):              # stands in for the Telegram API
+        calls.append((method, kw, files))
+        if method == "getMe":
+            return {"username": "sample_portfolio_bot"}
+        if method == "getUpdates":
+            return [{"update_id": 7, "message": {"chat": {"id": 4242, "type": "private",
+                                                          "first_name": "Jane"}}}]
+        return {}
+
+    tracker.CONFIG.write_text(tracker.DEFAULT_CONFIG)       # no email left over from other tests
+    real, notify.tg_call = notify.tg_call, fake
+    real_stdin, sys.stdin = sys.stdin, io.StringIO("123456:" + "A" * 35 + "\n")
+    try:
+        tracker.sync(FILES)
+        tracker.update(notify=False, prices=fake_prices(["AAPL", "VOO", "VTI", "VXUS", "SPY"]))
+        tracker.telegram_setup(token_stdin=True, wait=5)
+    finally:
+        notify.tg_call, sys.stdin = real, real_stdin
+    secret = Path(TMP) / "secrets" / "telegram_token"
+    assert oct(secret.stat().st_mode & 0o777) == "0o600"
+    cfg = tracker.load_config()["notify"]["telegram"]
+    assert cfg["chat_id"] == "4242" and "AAAA" not in tracker.CONFIG.read_text()
+    msgs = [kw for m, kw, _ in calls if m == "sendMessage"]
+    assert msgs and all(k["chat_id"] == "4242" and len(k["text"]) <= 4096 for k in msgs)
+    assert "Portfolio" in msgs[0]["text"] and msgs[0]["parse_mode"] == "HTML"
+    assert any(m == "sendDocument" and f for m, _, f in calls)          # dashboard attached
+    assert "email" not in tracker.load_config()["notify"]
+    long = notify._split("\n\n".join(["x" * 1500] * 7))
+    assert len(long) > 1 and all(len(c) <= 4096 for c in long)
+
+
 def test_account_types():
     assert tracker.account_type("Roth IRA ...4321") == "roth"
     assert tracker.account_type("401(K) PLAN") == "tax_deferred"

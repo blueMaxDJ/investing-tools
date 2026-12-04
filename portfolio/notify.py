@@ -1,73 +1,261 @@
-"""Daily notification. Configure in config.yaml under `notify:`.
-
-Nothing is sent unless configured. Supported (add when you're ready):
+"""Daily notification. Set up with `tracker.py telegram-setup` or `tracker.py email-setup`,
+or in config.yaml:
 
     notify:
-      telegram:                       # message from your own bot
-        bot_token_env: PORTFOLIO_TG_TOKEN   # name of the env var holding the token
-        chat_id: "123456789"
-      email:                          # e.g. Gmail with an app password
+      email:                          # Gmail / Google Workspace with an app password
         smtp_host: smtp.gmail.com
         smtp_port: 587
         user: you@example.com
-        password_env: PORTFOLIO_SMTP_PASSWORD
+        password_file: ~/.local/share/investing-tools/portfolio/secrets/smtp_password
         to: you@example.com
         attach_dashboard: true
+      telegram:                       # message from your own bot
+        bot_token_file: ~/.local/share/investing-tools/portfolio/secrets/telegram_token
+        chat_id: "123456789"
 
-Secrets are read from environment variables (or a file named by *_file),
-never stored in the repo.
+Nothing is sent unless configured. Secrets are read from a file (*_file) or an
+environment variable (*_env), never stored in config.yaml or the repo.
 """
 from __future__ import annotations
 
+import html
 import os
+import re
+from datetime import date
 from pathlib import Path
+
+SMTP_HOSTS = {   # email domain → (host, port); anything else is asked for
+    "gmail.com": ("smtp.gmail.com", 587), "googlemail.com": ("smtp.gmail.com", 587),
+    "outlook.com": ("smtp.office365.com", 587), "hotmail.com": ("smtp.office365.com", 587),
+    "live.com": ("smtp.office365.com", 587), "icloud.com": ("smtp.mail.me.com", 587),
+    "me.com": ("smtp.mail.me.com", 587), "yahoo.com": ("smtp.mail.yahoo.com", 587),
+    "fastmail.com": ("smtp.fastmail.com", 587),
+}
 
 
 def _secret(cfg: dict, name: str) -> str | None:
     if cfg.get(f"{name}_file"):
-        return Path(cfg[f"{name}_file"]).expanduser().read_text().strip()
+        p = Path(cfg[f"{name}_file"]).expanduser()
+        return p.read_text().strip() if p.exists() else None
     if cfg.get(f"{name}_env"):
         return os.environ.get(cfg[f"{name}_env"])
     return cfg.get(name)
 
 
-def send(cfg: dict, text: str, dashboard: Path) -> None:
-    if not cfg:
-        return
-    if "telegram" in cfg:
-        _telegram(cfg["telegram"], text)
-    if "email" in cfg:
-        _email(cfg["email"], text, dashboard)
+def send(cfg: dict, text: str, dashboard: Path, rep: dict | None = None) -> bool:
+    """Send on every configured channel. Never raises: a failed send must not
+    break the daily update. Returns True if everything configured was sent."""
+    ok = True
+    for name, fn in (("telegram", _telegram), ("email", _email)):
+        if name in (cfg or {}):
+            try:
+                fn(cfg[name], text, dashboard, rep)
+            except Exception as e:                      # noqa: BLE001
+                ok = False
+                print(f"{name}: failed ({type(e).__name__}: {e})")
+    return ok
 
 
-def _telegram(c: dict, text: str):
+TG_API = "https://api.telegram.org/bot{token}/{method}"
+TG_LIMIT = 4000                       # Telegram allows 4096 characters per message
+
+
+def tg_call(token: str, method: str, files=None, **params):
     import requests
+    r = requests.post(TG_API.format(token=token, method=method), data=params, files=files,
+                      timeout=60)
+    body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    if not body.get("ok"):
+        raise RuntimeError(body.get("description") or f"HTTP {r.status_code}")
+    return body["result"]
+
+
+def _telegram(c: dict, text: str, dashboard: Path, rep: dict | None):
     token = _secret(c, "bot_token")
     if not token:
-        print("telegram: no bot token configured; skipped")
+        print("telegram: no bot token configured; skipped (run: tracker.py telegram-setup)")
         return
-    r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                      json={"chat_id": c["chat_id"], "text": text}, timeout=20)
-    print("telegram:", "sent" if r.ok else f"failed ({r.status_code})")
+    chunks = _split(telegram_html(rep)) if rep else [html.escape(text)]
+    for chunk in chunks:
+        tg_call(token, "sendMessage", chat_id=c["chat_id"], text=chunk, parse_mode="HTML",
+                disable_web_page_preview="true")
+    if c.get("attach_dashboard", True) and dashboard.exists():
+        name = f"portfolio-{rep['day'] if rep else 'dashboard'}.html"
+        with open(dashboard, "rb") as f:
+            tg_call(token, "sendDocument", chat_id=c["chat_id"],
+                    caption="Interactive dashboard (open in a browser)",
+                    files={"document": (name, f, "text/html")})
+    print(f"telegram: sent ({len(chunks)} message{'s' * (len(chunks) > 1)})")
 
 
-def _email(c: dict, text: str, dashboard: Path):
+def _split(text: str) -> list[str]:
+    """Split on blank lines so no message exceeds Telegram's limit (tags never span blocks)."""
+    out, cur = [], ""
+    for block in text.split("\n\n"):
+        if cur and len(cur) + len(block) + 2 > TG_LIMIT:
+            out.append(cur)
+            cur = ""
+        cur = f"{cur}\n\n{block}" if cur else block
+    return out + ([cur] if cur else [])
+
+
+def telegram_html(rep: dict) -> str:
+    """Telegram-flavoured HTML (only <b>, <i>, <code> are used)."""
+    e = html.escape
+    icon = {"alert": "🔴", "warn": "🟡", "tip": "💡", "ok": "🟢"}
+    arrow = lambda x: "🟢" if x >= 0 else "🔻"                       # noqa: E731
+    r = rep["risk"]
+    d = date.fromisoformat(rep["day"]).strftime("%a %b %-d")
+    head = [f"<b>📊 Portfolio · {d}</b>",
+            f"<b>{_m(rep['total'])}</b>  {arrow(rep['day_change'])} {_sgn(rep['day_change'])} "
+            f"({rep['day_pct']:+.2f}%) today",
+            f"Health score <b>{rep['score']}/100</b>"]
+    if r.get("ret_ytd") is not None:
+        head.append(f"YTD {r['ret_ytd']:+.1f}% · 1y {r['ret_1y']:+.1f}%"
+                    + (f" (S&amp;P 500 {r['spy_ret_1y']:+.1f}%)" if r.get("spy_ret_1y") is not None else ""))
+    if rep.get("movers"):
+        head.append("Moves: " + ", ".join(f"{e(m['symbol'])} {m['day_pct']:+.1f}%"
+                                          for m in rep["movers"][:5]))
+    blocks = ["\n".join(head)]
+
+    blocks.append("<b>Accounts</b>\n" + "\n".join(
+        f"• {e(a['name'])}: {_m(a['value'])} ({_sgn(a['day_change'])})" for a in rep["accounts"]))
+
+    issues = [c for c in rep["checks"] if c["status"] != "ok"]
+    if issues:
+        blocks.append("<b>Health checks</b>\n" + "\n".join(
+            f"{icon[c['status']]} {e(c['title'])}" for c in issues))
+
+    P = rep.get("plan") or {}
+    if P.get("accounts"):
+        blocks.append(f"<b>📋 Recommendations</b>\nSell {_m(P['sell_total'])} · buy "
+                      f"{_m(P['buy_total'])} · est. taxable gain {_m(P['est_gain'])} "
+                      f"(budget {_m(P['gain_budget'])}/yr)")
+        for a in P["accounts"]:
+            rows = [f"<b>{e(a['name'])}</b>"]
+            for x in a["actions"]:
+                why = re.sub(r"\s*\(see [^)]*\)", "", x["why"])
+                why = why if len(why) <= 90 else why[:88].rsplit(" ", 1)[0] + " …"
+                rows.append(f"{'🔻' if x['action'] == 'SELL' else '➕' if x['action'] == 'BUY' else '💵'} "
+                            f"{e(x['action'].title())} <code>{e(x['symbol'])}</code> {_m(x['amount'])}"
+                            f" <i>{e(why)}</i>")
+            blocks.append("\n".join(rows))
+        blocks.append("<i>Wash-sale rule: don't buy back anything sold at a loss within 30 days. "
+                      "Not financial advice.</i>")
+    return "\n\n".join(blocks)
+
+
+# ── email ────────────────────────────────────────────────────────────────────
+
+def _m(x: float) -> str:
+    return ("-$" if x < 0 else "$") + f"{abs(x):,.0f}"
+
+
+def _sgn(x: float) -> str:
+    return ("+" if x >= 0 else "-") + f"${abs(x):,.0f}"
+
+
+def subject(rep: dict) -> str:
+    d = date.fromisoformat(rep["day"]).strftime("%b %-d")
+    return (f"Portfolio {_m(rep['total'])} ({rep['day_pct']:+.2f}%) · "
+            f"health {rep['score']}/100 · {d}")
+
+
+UP, DOWN, MUTED, BORDER = "#1a7f37", "#c62828", "#5d6672", "#e0e3e8"
+DOT = {"alert": "#c62828", "warn": "#a46a00", "tip": "#2f5fd0", "ok": "#1a7f37"}
+TYPE = {"taxable": "Taxable", "tax_deferred": "Tax-deferred", "roth": "Roth", "hsa": "HSA"}
+
+
+def email_html(rep: dict) -> str:
+    """Email-safe HTML (inline styles, tables, no scripts or remote images)."""
+    e = html.escape
+    col = lambda x: UP if x >= 0 else DOWN                      # noqa: E731
+    td = f"padding:5px 8px;border-bottom:1px solid {BORDER};"
+    tdn = td + "text-align:right;white-space:nowrap;"
+    th = f"padding:5px 8px;text-align:left;color:{MUTED};font-weight:normal;font-size:12px;"
+    thn = th + "text-align:right;"
+    h2 = "font-size:15px;margin:22px 0 8px;"
+    r = rep["risk"]
+    out = [f"""<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+color:#1b1f24;font-size:14px;line-height:1.45;max-width:720px">
+<div style="color:{MUTED};font-size:13px">{e(date.fromisoformat(rep['day']).strftime('%A, %B %-d, %Y'))}</div>
+<div style="font-size:30px;font-weight:700">{_m(rep['total'])}</div>
+<div style="font-size:15px;font-weight:600;color:{col(rep['day_change'])}">{_sgn(rep['day_change'])}
+ ({rep['day_pct']:+.2f}%) today</div>
+<div style="margin-top:6px;color:{MUTED}">Health score <b style="color:#1b1f24">{rep['score']}/100</b>"""]
+    if r.get("ret_ytd") is not None:
+        out.append(f" · YTD <b style='color:{col(r['ret_ytd'])}'>{r['ret_ytd']:+.1f}%</b>"
+                   f" · 1 year <b style='color:{col(r['ret_1y'])}'>{r['ret_1y']:+.1f}%</b>"
+                   + (f" (S&amp;P 500 {r['spy_ret_1y']:+.1f}%)" if r.get("spy_ret_1y") is not None else ""))
+    out.append("</div>")
+
+    if rep.get("movers"):
+        out.append(f"<div style='margin-top:6px;color:{MUTED}'>Biggest moves: " + ", ".join(
+            f"<b style='color:{col(m['day_pct'])}'>{e(m['symbol'])} {m['day_pct']:+.1f}%</b>"
+            for m in rep["movers"][:5]) + "</div>")
+
+    # accounts
+    out.append(f"<h2 style='{h2}'>Accounts</h2><table style='border-collapse:collapse;width:100%'>"
+               f"<tr><th style='{th}'>Account</th><th style='{thn}'>Value</th><th style='{thn}'>Today</th></tr>")
+    for a in rep["accounts"]:
+        out.append(f"<tr><td style='{td}'>{e(a['name'])} <span style='color:{MUTED};font-size:12px'>"
+                   f"{TYPE.get(a['type'], a['type'])}</span></td><td style='{tdn}'>{_m(a['value'])}</td>"
+                   f"<td style='{tdn}color:{col(a['day_change'])}'>{_sgn(a['day_change'])}</td></tr>")
+    out.append("</table>")
+
+    # checks
+    issues = [c for c in rep["checks"] if c["status"] != "ok"]
+    if issues:
+        out.append(f"<h2 style='{h2}'>Health checks</h2>")
+        for c in issues:
+            out.append(f"<div style='margin:0 0 8px'><span style='color:{DOT[c['status']]}'>●</span> "
+                       f"<b>{e(c['title'])}</b>" + (f"<div style='color:{MUTED};font-size:13px;margin-left:16px'>"
+                                                     f"{e(c['detail'])}</div>" if c.get("detail") else "") + "</div>")
+
+    # recommendations
+    P = rep.get("plan") or {}
+    if P.get("accounts"):
+        out.append(f"<h2 style='{h2}'>Recommendations</h2><div style='color:{MUTED};font-size:13px;margin-bottom:6px'>"
+                   f"Sell {_m(P['sell_total'])} · buy {_m(P['buy_total'])} · est. taxable gain "
+                   f"{_m(P['est_gain'])} (budget {_m(P['gain_budget'])}/yr)</div>")
+        for a in P["accounts"]:
+            out.append(f"<div style='font-weight:600;margin:12px 0 4px'>{e(a['name'])}</div>"
+                       f"<table style='border-collapse:collapse;width:100%'>")
+            for x in a["actions"]:
+                c = DOWN if x["action"] == "SELL" else UP if x["action"] == "BUY" else MUTED
+                out.append(f"<tr><td style='{td}color:{c};font-weight:600;font-size:12px;width:70px'>{e(x['action'])}</td>"
+                           f"<td style='{td}font-weight:600;width:60px'>{e(x['symbol'])}</td>"
+                           f"<td style='{tdn}width:80px'>{_m(x['amount'])}</td>"
+                           f"<td style='{td}color:{MUTED};font-size:12.5px'>{e(x['why'])}</td></tr>")
+            out.append("</table>")
+        out.append(f"<div style='color:{MUTED};font-size:12px;margin-top:8px'>Wash-sale rule: don't buy back "
+                   f"anything sold at a loss within 30 days.</div>")
+
+    out.append(f"<p style='color:{MUTED};font-size:12px;margin-top:22px'>The interactive dashboard is attached "
+               f"(open it in a browser). Generated on your computer from your statements and Yahoo prices. "
+               f"Not financial advice.</p></div>")
+    return "".join(out)
+
+
+def _email(c: dict, text: str, dashboard: Path, rep: dict | None):
     import smtplib
     from email.message import EmailMessage
     pw = _secret(c, "password")
     if not pw:
-        print("email: no password configured; skipped")
+        print("email: no password configured; skipped (run: tracker.py email-setup)")
         return
     msg = EmailMessage()
-    msg["Subject"] = text.splitlines()[0]
+    msg["Subject"] = subject(rep) if rep else text.splitlines()[0]
     msg["From"], msg["To"] = c["user"], c.get("to", c["user"])
-    msg.set_content(text + "\n\nFull dashboard attached (open in a browser).")
+    msg.set_content(text + "\n\nThe full dashboard is attached (open it in a browser).")
+    if rep:
+        msg.add_alternative(email_html(rep), subtype="html")
     if c.get("attach_dashboard", True) and dashboard.exists():
         msg.add_attachment(dashboard.read_bytes(), maintype="text", subtype="html",
-                           filename=dashboard.name)
+                           filename=f"portfolio-{rep['day'] if rep else 'dashboard'}.html")
     with smtplib.SMTP(c.get("smtp_host", "smtp.gmail.com"), int(c.get("smtp_port", 587)),
                       timeout=30) as s:
         s.starttls()
         s.login(c["user"], pw)
         s.send_message(msg)
-    print("email: sent")
+    print(f"email: sent to {msg['To']}")

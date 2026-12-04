@@ -83,6 +83,37 @@ def test_morgan_stanley_pdf():
     assert h["VOO"].sleeve == "us_core" and h["CASH"].sleeve == "cash"
 
 
+def test_etrade_roth_ira_label():
+    [s] = rb.parse_statement(FX / "morgan_stanley_roth_like.pdf")
+    assert s.account == "Roth IRA …1987" and s.tax_advantaged, s.account
+    assert s.reconciled and s.as_of == "2026-11-30"
+
+
+def test_fidelity_investment_report_many_accounts():
+    ss = {s.account: s for s in rb.parse_statement(FX / "fidelity_report_like.pdf")}
+    assert set(ss) == {"Rollover IRA …2333", "Individual TOD …8777"}, set(ss)
+    ira, ind = ss["Rollover IRA …2333"], ss["Individual TOD …8777"]
+    assert ira.tax_advantaged and not ind.tax_advantaged
+    assert ira.reconciled and ind.reconciled and ira.as_of == "2026-11-30"
+    h = by_sym(ira.holdings)
+    assert set(h) == {"CASH", "FZROX"} and h["CASH"].value == 100
+    z = h["FZROX"]
+    assert (z.qty, z.price, z.value, z.cost, z.is_fund) == (400, 25, 10000, 8000, True)
+    e = by_sym(ind.holdings)["EXA"]
+    assert (e.qty, e.value, e.cost, e.is_fund) == (60, 3000, 2400, False)
+
+
+def test_gusto_401k():
+    [s] = rb.parse_statement(FX / "gusto_401k_like.pdf")
+    assert s.account == "401(k) Plan …2345" and s.tax_advantaged
+    assert s.reconciled and s.as_of == "2026-09-30", (s.parsed_total, s.stated_total)
+    h = by_sym(s.holdings)
+    assert set(h) == {"VTSAX", "VTMGX", "CASH"}
+    assert (h["VTSAX"].qty, h["VTSAX"].value, h["VTSAX"].price) == (50, 10000, 200)
+    assert "Total Stock Market Index" in h["VTSAX"].desc and "$" not in h["VTSAX"].desc
+    assert h["CASH"].value == 0.10
+
+
 def test_overlay_funds_never_receive_new_money():
     H = rb.Holding
     hs = [H("A", False, "QQQI", "NASDAQ-100 HIGH INC ETF", 100, 50, 5000, 5000),
