@@ -644,9 +644,9 @@ def remote_setup(repo: str, tools_ref: str, out: Path, create: bool = False):
                         capture_output=True, text=True).stdout.strip()
     name = subprocess.run(["git", "-C", str(Path(__file__).parent), "config", "user.name"],
                           capture_output=True, text=True).stdout.strip()
-    if me:
-        git("config", "user.email", me)
-        git("config", "user.name", name or "portfolio")
+    # commits in the private repo need a name; fall back if git has none configured
+    git("config", "user.email", me or "portfolio@localhost")
+    git("config", "user.name", name or "portfolio")
     git("add", "-A")
     if git("status", "--porcelain").strip():
         git("commit", "-q", "-m", "Portfolio data (encrypted)")
