@@ -36,7 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # the latest main, not the commit that triggered the run: a queued run must
+      # build on what the previous run saved
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/checkout@v4
         with:
@@ -84,7 +88,12 @@ jobs:
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -q -m "Daily update (encrypted)"
           for i in 1 2 3; do
-            git pull -q --rebase && git push -q && exit 0
+            if ! git pull -q --rebase; then
+              git rebase --abort      # another run saved first; the next run redoes this
+              echo "::error::Data changed during this run. Re-run the workflow."
+              exit 1
+            fi
+            git push -q && exit 0
             sleep 5
           done
           exit 1
