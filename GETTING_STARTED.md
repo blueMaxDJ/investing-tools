@@ -60,8 +60,8 @@ flowchart LR
     ST["📄 <b>Your statements</b><br/>PDF · CSV · Excel"]
     ENC["💻 <b>Your computer or browser</b><br/>reads them locally<br/>🔒 encrypts the holdings"]
     REPO[("🔐 <b>Your PRIVATE repo</b><br/>holdings · history · reports<br/><i>every file encrypted</i>")]
-    JOB["⚙️ <b>GitHub Actions</b><br/>weekdays 6:25 am + 2:00 pm PT<br/>decrypt → today's prices →<br/>health check + recommendations<br/>→ encrypt again"]
-    OUT["📧 <b>Email</b> / 📱 <b>Telegram</b><br/>summary + dashboard"]
+    JOB["⚙️ <b>GitHub Actions</b><br/>weekdays 6:25 am + 2:00 pm PT<br/>decrypt → today's prices →<br/>health check + recommendations<br/>+ top 5 news → encrypt again"]
+    OUT["📧 <b>Email</b> / 📱 <b>Telegram</b><br/>summary + top news + dashboard"]
 
     ST -->|"never uploaded"| ENC
     ENC -->|"encrypted holdings"| REPO
@@ -70,7 +70,7 @@ flowchart LR
 
     KEY["🗝️ Secrets<br/><i>key · email password</i>"] -.->|unlocks| JOB
     CODE["📦 investing-tools<br/><i>public code, pinned</i>"] -.->|runs| JOB
-    YF["📈 Yahoo Finance"] <-.->|"ticker symbols only"| JOB
+    YF["📈 Yahoo Finance"] <-.->|"ticker symbols only<br/>(prices + news)"| JOB
 
     classDef you fill:#eef4ff,stroke:#3b6fd8,stroke-width:1.5px,color:#14213d
     classDef repo fill:#fff4e5,stroke:#d98a1c,stroke-width:1.5px,color:#4a2f05
@@ -88,7 +88,8 @@ flowchart LR
   value, cost) go to your private repo, encrypted.
 - **Nobody else can read your data.** The person who shared this with you can't, and neither can
   anyone who gets hold of your repo's files. You get your own key; it is never shared.
-- **Yahoo Finance gets only ticker symbols**, which are needed for prices.
+- **Yahoo Finance gets only ticker symbols**, which are needed for prices and for the news
+  search (plus general phrases like "Federal Reserve"). It never sees amounts.
 
 ---
 
@@ -407,9 +408,9 @@ sequenceDiagram
     A->>R: fetch encrypted data + new uploads
     A->>A: decrypt with DATA_KEY (in memory, on the runner)
     A->>Y: ticker symbols only
-    Y-->>A: prices
-    A->>A: re-price · health check · recommendations
-    A->>M: summary + dashboard
+    Y-->>A: prices + news headlines
+    A->>A: re-price · health check · recommendations · pick top 5 news
+    A->>M: summary + top news + dashboard
     A->>R: encrypt again + commit
     Note over A: the runner is wiped afterwards — logs show only file counts
 ```

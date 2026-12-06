@@ -8,9 +8,10 @@ This repository holds portfolio-tracker data for
 - `inbox/*.enc`: new holdings uploaded from the web page or `tracker.py remote-send`,
   encrypted with `public_key.pem`. The daily job moves them into `data/`.
 - `public_key.pem`: encrypts uploads. It is not secret, and it can't decrypt anything.
-- `.github/workflows/daily.yml`: runs on weekdays after the US market close and after each upload. It decrypts
-  the data on GitHub's runner, re-prices the holdings, sends your email or Telegram message,
-  then encrypts the data and commits it. Logs show no balances or holdings.
+- `.github/workflows/daily.yml`: runs on weekdays at 6:25 am and 2:00 pm Pacific (before the US
+  market opens and after it closes) and after each upload. It decrypts the data on GitHub's runner,
+  re-prices the holdings, picks the top 5 news, sends your email or Telegram message, then encrypts
+  the data and commits it. Logs show no balances, holdings or headlines.
 
 The private key exists in two places only: the Actions secret `DATA_KEY` and
 your own backup (`secrets/data_key.pem` in your portfolio folder).

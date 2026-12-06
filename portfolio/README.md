@@ -70,7 +70,7 @@ python portfolio/tracker.py notify-test      # send the latest report again
 3. Open your new bot in Telegram and press **Start**. The setup finds your chat ID by itself and
    sends a test message.
 
-Each weekday run then sends the summary, health checks and recommendations, plus the
+Each weekday run then sends the summary, health checks, recommendations and top 5 news, plus the
 interactive dashboard as a file. Telegram bot chats are not end-to-end encrypted.
 
 ## Daily email
@@ -81,7 +81,7 @@ python portfolio/tracker.py notify-test    # send the latest report again
 ```
 
 Every weekday run then emails a summary (total, today's change, accounts, health checks,
-recommendations) with the interactive dashboard attached. Gmail and Google Workspace need an
+recommendations, [top 5 news](#top-5-news-in-each-email)) with the interactive dashboard attached. Gmail and Google Workspace need an
 [app password](https://myaccount.google.com/apppasswords) (2-Step Verification must be on).
 The password is kept in `secrets/smtp_password` in the data folder (readable only by you), never
 in `config.yaml` or the repo. Outlook / Microsoft 365, iCloud, Yahoo and Fastmail work too.
@@ -152,7 +152,7 @@ How it works:
 - The only network calls go to Yahoo Finance, and they send **ticker symbols only** (plus fixed
   phrases like "stock market" for the news search).
 - The dashboard is a single local HTML file that loads nothing from the internet.
-- Notifications send a short summary (totals, moves, warnings) to the service you configure, and only when you configure one.
+- Notifications send a short summary (totals, moves, warnings, news headlines) to the service you configure, and only when you configure one.
 
 ## Tests
 
