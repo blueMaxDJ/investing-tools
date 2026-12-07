@@ -418,7 +418,20 @@ sequenceDiagram
 ```
 
 **🎉 You're done.** The report now arrives every weekday at **6:25 am and 2:00 pm Pacific**
-(9:25 am and 5:00 pm Eastern). GitHub sometimes starts scheduled runs 5–15 minutes late.
+(9:25 am and 5:00 pm Eastern).
+
+**GitHub's schedule isn't guaranteed.** When GitHub is busy it starts scheduled runs late (sometimes
+by hours) or skips them. So the workflow tries again (morning until 8:25 am, afternoon until 3:40 pm)
+and keeps a list of the emails already sent (`state/sent.txt`), so you never get one twice.
+
+**Recommended if you have a computer that's on most days:** a backup trigger. At 7:15 am and 2:45 pm
+Pacific on weekdays (or as soon as the computer wakes up) it checks whether that email went out, and
+if not, starts the job on GitHub:
+
+```bash
+portfolio/schedule.sh install-backup YOU/portfolio-data       # Linux (systemd)
+python portfolio/tracker.py remote-kick --repo YOU/portfolio-data   # the same check, by hand (any OS)
+```
 
 ---
 
@@ -531,12 +544,12 @@ It's free for normal use: it fits in a small share of GitHub's free allowance.
   for current numbers.
 - **Billing rule:** each job is rounded **up to a whole minute**.
 - **Per weekday:**
-  - 4 short schedule checks. Each time is listed twice, once for standard time and once for
-    daylight saving, so that's 4 × 1 minute.
-  - 2 real reports, each 35–60 seconds, so 2 × 1 minute.
-  - Total: **about 6 minutes**.
-- **Per month:** about 22 weekdays × 6 = **about 130 minutes**, roughly **7% of the free
-  allowance**. Each statement upload adds about 2 minutes.
+  - 10 short schedule checks (each time is listed for standard and daylight time, plus the
+    retries), so 10 × 1 minute.
+  - 2 real reports, about 1–2 minutes each (prices, news, analyst targets).
+  - Total: **about 13 minutes**.
+- **Per month:** about 22 weekdays × 13 = **about 290 minutes**, roughly **15% of the free
+  allowance**. Each statement upload adds about 3 minutes.
 - **If you ever go over:** GitHub pauses the jobs until next month. It doesn't charge you unless
   you've set a spending limit above $0.
 
@@ -588,14 +601,15 @@ they could run a job that uses the secret. That's why two-factor authentication 
 
 Edit `.github/workflows/daily.yml` in your private repo (on GitHub: open the file → ✏️ edit).
 
-**Why each time appears twice:** GitHub's schedule uses UTC and ignores daylight saving, so each
-time is listed once for standard time and once for daylight time. A small `when` job keeps only
-the copy that matches today's offset.
+**How the times work:** GitHub's schedule uses UTC and ignores daylight saving, so the list covers
+both standard and daylight time, plus retries. A small `when` job converts each one to Pacific time:
+hours 6–8 are the morning email, 14–15 the afternoon one, anything else is skipped, and an email
+already in `state/sent.txt` for today isn't sent again.
 
 **To change the times:**
 1. Change the `cron:` lines. Format: `minute hour * * 1-5`, in UTC, Monday–Friday. Example for
    7:00 am Pacific: `"0 15 * * 1-5"` (PST) and `"0 14 * * 1-5"` (PDT).
-2. In the `when` job, change the hours `6` and `14` to your new local hours.
+2. In the `when` job, change the hours in `6|7|8` (morning) and `14|15` (afternoon).
 3. To use another time zone, also change `America/Los_Angeles` (e.g. `America/New_York`).
 
 ### Update to a newer version of the code

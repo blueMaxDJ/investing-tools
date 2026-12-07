@@ -403,26 +403,50 @@ def test_news_ranking():
 
 
 def test_workflow_time_gate():
-    """The "when" job keeps only the cron that is 6:25 am / 2:00 pm in Pacific time."""
+    """The "when" job: each cron → morning / afternoon email in Pacific time (PST or PDT),
+    later attempts skipped once that email went out (state/sent.txt), manual runs always."""
     import re
     import subprocess
     wf = (HERE.parent / "remote" / "daily.yml").read_text()
-    body = re.search(r"CRON: \$\{\{ github.event.schedule \|\| inputs.cron \}\}\n        run: \|\n(.*?)\n\n", wf, re.S).group(1)
+    body = re.search(r"      - id: check\n.*?        run: \|\n(.*?)\n\n", wf, re.S).group(1)
     script = "\n".join(line[10:] for line in body.splitlines())
     crons = re.findall(r'cron: "([^"]+)"', wf)
     d = Path(tempfile.mkdtemp())
-    for off, want in (("-0800", {"25 14 * * 1-5", "0 22 * * 1-5"}),
-                      ("-0700", {"25 13 * * 1-5", "0 21 * * 1-5"})):
-        (d / "date").write_text(f"#!/bin/sh\necho {off}\n")
+    (d / "curl").write_text('#!/bin/sh\nprintf "%s" "$FAKE_SENT"\n')
+    (d / "curl").chmod(0o755)
+
+    def gate(off, cron="", slot="", sent=""):
+        (d / "date").write_text(f'#!/bin/sh\ncase "$*" in *%z*) echo {off};; *) echo 2026-12-07;; esac\n')
         (d / "date").chmod(0o755)
-        for cron in crons + [""]:
-            out = d / "out"
-            out.write_text("")
-            r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
-                               env={"PATH": f"{d}:/usr/bin:/bin", "CRON": cron, "GITHUB_OUTPUT": str(out)})
-            assert r.returncode == 0, r.stderr
-            expect = "true" if (cron in want or not cron) else "false"
-            assert out.read_text().strip() == f"run={expect}", (off, cron, r.stdout, r.stderr)
+        out = d / "out"
+        out.write_text("")
+        r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                           env={"PATH": f"{d}:/usr/bin:/bin", "CRON": cron, "SLOT": slot, "FAKE_SENT": sent,
+                                "GH_TOKEN": "x", "GITHUB_API_URL": "https://api", "GITHUB_REPOSITORY": "me/data",
+                                "GITHUB_OUTPUT": str(out)})
+        assert r.returncode == 0, r.stderr
+        kv = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        return kv["run"], kv["slot"]
+
+    want = {"-0800": {"25 14": "am", "25 15": "am", "25 16": "am",
+                      "0 22": "pm", "40 22": "pm", "0 23": "pm", "40 23": "pm"},
+            "-0700": {"25 13": "am", "25 14": "am", "25 15": "am",
+                      "0 21": "pm", "40 21": "pm", "0 22": "pm", "40 22": "pm"}}
+    for off, slots in want.items():
+        for cron in crons:
+            hm = " ".join(cron.split()[:2])
+            run, slot = gate(off, cron)
+            if hm in slots:
+                assert (run, slot) == ("true", f"2026-12-07 {slots[hm]}"), (off, cron, run, slot)
+                # once that email went out, later attempts don't send it again
+                assert gate(off, cron, sent=f"2026-12-06 am\n2026-12-07 {slots[hm]}\n")[0] == "false"
+            else:
+                assert run == "false", (off, cron)
+    assert gate("-0800", "0 22 * * 1-5", sent="2026-12-07 am\n") == ("true", "2026-12-07 pm")
+    assert gate("-0800", slot="am") == ("true", "2026-12-07 am")         # backup trigger
+    assert gate("-0800", slot="am", sent="2026-12-07 am")[0] == "false"
+    assert gate("-0800") == ("true", "")                                   # upload / manual run
+    assert "git add -A data inbox state" in wf and "state/sent.txt" in wf
 
 
 def test_analyst_targets():
@@ -458,6 +482,27 @@ def test_analyst_targets():
     assert "Analyst price targets" in h and "$120" in h and "(kept)" in h and "Aug 1, 2026" in h
     assert "over 90 days ago" in h                                    # stale latest change flagged
     assert "AAA" in notify.telegram_html(rep) and "Analyst targets" in health.summary_text(rep)
+
+
+def test_remote_kick():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    calls = []
+
+    def fake_gh(*a, **k):
+        calls.append(a)
+        return "2026-12-06 pm\n2026-12-07 am\n" if a[0] == "api" else ""
+    real, tracker._gh = tracker._gh, fake_gh
+    LA = ZoneInfo("America/Los_Angeles")
+    try:
+        assert tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 7, 15, tzinfo=LA)).endswith("already sent")
+        assert not [c for c in calls if c[0] == "workflow"]
+        assert "started" in tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 14, 45, tzinfo=LA))
+        assert calls[-1] == ("workflow", "run", "daily.yml", "-R", "me/d", "-f", "slot=pm")
+        assert "nothing" in tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 12, 0, tzinfo=LA))
+        assert "weekend" in tracker.remote_kick("me/d", now=datetime(2026, 12, 5, 7, 15, tzinfo=LA))
+    finally:
+        tracker._gh = real
 
 
 if __name__ == "__main__":

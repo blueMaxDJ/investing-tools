@@ -7,6 +7,13 @@
 #   portfolio/schedule.sh status
 #   portfolio/schedule.sh run               # run now
 #   portfolio/schedule.sh uninstall
+#
+# Private-repo mode (GitHub runs the job): a backup for GitHub's schedule, which
+# can start runs hours late or drop them. At 7:15 am and 2:45 pm Pacific on
+# weekdays (or when the computer wakes up), start the GitHub job if that
+# morning's / afternoon's email hasn't gone out yet.
+#   portfolio/schedule.sh install-backup YOU/portfolio-data
+#   portfolio/schedule.sh uninstall-backup
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 UNIT="$HOME/.config/systemd/user"
@@ -50,5 +57,39 @@ UNITEOF
     rm -f "$UNIT/$NAME.service" "$UNIT/$NAME.timer"
     systemctl --user daemon-reload
     echo "Removed." ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  install-backup)
+    repo="${2:?usage: schedule.sh install-backup YOU/portfolio-data}"
+    mkdir -p "$UNIT"
+    cat > "$UNIT/portfolio-kick.service" <<UNITEOF
+[Unit]
+Description=Portfolio: start the GitHub job if today's email hasn't gone out
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$(command -v python3) $DIR/tracker.py remote-kick --repo $repo
+UNITEOF
+    cat > "$UNIT/portfolio-kick.timer" <<UNITEOF
+[Unit]
+Description=Backup trigger for the portfolio emails (weekdays 7:15 am and 2:45 pm Pacific)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 07:15:00 America/Los_Angeles
+OnCalendar=Mon..Fri *-*-* 14:45:00 America/Los_Angeles
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
+UNITEOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now portfolio-kick.timer
+    systemctl --user list-timers portfolio-kick.timer --no-pager ;;
+  uninstall-backup)
+    systemctl --user disable --now portfolio-kick.timer 2>/dev/null || true
+    rm -f "$UNIT/portfolio-kick.service" "$UNIT/portfolio-kick.timer"
+    systemctl --user daemon-reload
+    echo "Removed." ;;
+  *) sed -n '2,17p' "$0"; exit 1 ;;
 esac

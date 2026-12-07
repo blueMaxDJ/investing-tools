@@ -760,6 +760,32 @@ def remote_pull(repo: str):
     print(f"Pulled {n} file(s) from {repo}. Open with: tracker.py open")
 
 
+def remote_kick(repo: str, slot: str | None = None, now: datetime | None = None) -> str:
+    """Backup for GitHub's unreliable schedule: if this morning's (am) or afternoon's (pm)
+    email hasn't gone out yet, start the job now. The job itself skips an email that was
+    already sent, so running this too often is harmless."""
+    from zoneinfo import ZoneInfo
+    now = now or datetime.now(ZoneInfo("America/Los_Angeles"))
+    if now.weekday() >= 5 and not slot:
+        return "weekend: nothing to do"
+    slot = slot or ("am" if now.hour < 12 else "pm" if now.hour >= 14 else "")
+    if not slot:
+        return "between the two emails: nothing to do"
+    key = f"{now.date().isoformat()} {slot}"
+    try:
+        sent = _gh("api", f"repos/{repo}/contents/state/sent.txt",
+                   "-H", "Accept: application/vnd.github.raw", check=False)
+    except Exception:                                    # noqa: BLE001
+        sent = ""
+    if key in sent.splitlines():
+        msg = f"{key}: already sent"
+    else:
+        _gh("workflow", "run", "daily.yml", "-R", repo, "-f", f"slot={slot}")
+        msg = f"{key}: not sent yet, started the job on GitHub"
+    print(msg)
+    return msg
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def main(argv=None):
@@ -800,6 +826,9 @@ def main(argv=None):
     rs.add_argument("--merge", action="store_true")
     rp = sub.add_parser("remote-pull", help="download + decrypt the repo's data to here")
     rp.add_argument("--repo", required=True)
+    rk = sub.add_parser("remote-kick", help="start the GitHub job if today's email hasn't gone out")
+    rk.add_argument("--repo", required=True)
+    rk.add_argument("--slot", choices=["am", "pm"], help="default: from the time of day")
     args = ap.parse_args(argv)
     if not args.quiet:
         return _run(args)
@@ -857,6 +886,8 @@ def _run(args):
         remote_send(args.files, args.merge, args.repo)
     elif args.cmd == "remote-pull":
         remote_pull(args.repo)
+    elif args.cmd == "remote-kick":
+        remote_kick(args.repo, args.slot)
 
 
 if __name__ == "__main__":

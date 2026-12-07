@@ -11,22 +11,34 @@
 name: Portfolio
 
 on:
-  # Weekdays at 6:25 am and 2:00 pm Pacific time (before the open, after the close).
-  # GitHub cron is in UTC and ignores daylight saving, so each time is listed for
-  # both PST (UTC-8) and PDT (UTC-7); the "when" job keeps only the one that matches
-  # today's Pacific offset. GitHub may start scheduled runs a few minutes late.
+  # Weekdays: the morning email at 6:25 am Pacific (before the open) and the
+  # afternoon one at 2:00 pm (after the close). GitHub starts scheduled runs late
+  # or drops them when busy, so later attempts follow (morning until 8:25 am,
+  # afternoon until 3:40 pm); state/sent.txt records what went out, so each email
+  # is sent once. GitHub cron is in UTC and ignores daylight saving: the "when"
+  # job converts each time to Pacific (PST or PDT, whichever applies today).
   schedule:
-    - cron: "25 14 * * 1-5"      # 6:25 am PST
-    - cron: "25 13 * * 1-5"      # 6:25 am PDT
-    - cron: "0 22 * * 1-5"       # 2:00 pm PST
-    - cron: "0 21 * * 1-5"       # 2:00 pm PDT
+    - cron: "25 13 * * 1-5"      # 6:25 PDT
+    - cron: "25 14 * * 1-5"      # 6:25 PST / 7:25 PDT
+    - cron: "25 15 * * 1-5"      # 7:25 PST / 8:25 PDT
+    - cron: "25 16 * * 1-5"      # 8:25 PST
+    - cron: "0 21 * * 1-5"       # 2:00 PDT
+    - cron: "40 21 * * 1-5"      # 2:40 PDT
+    - cron: "0 22 * * 1-5"       # 2:00 PST / 3:00 PDT
+    - cron: "40 22 * * 1-5"      # 2:40 PST / 3:40 PDT
+    - cron: "0 23 * * 1-5"       # 3:00 PST
+    - cron: "40 23 * * 1-5"      # 3:40 PST
   push:
     branches: [main]
     paths: ["inbox/**"]          # new holdings uploaded from the web page or remote-send
   workflow_dispatch:
     inputs:
+      slot:
+        description: "am or pm: send that email unless it already went out today (used by the backup trigger). Empty = just run."
+        required: false
+        default: ""
       cron:
-        description: "Test the time check as if this schedule had fired (e.g. 0 22 * * 1-5). Empty = just run."
+        description: "Test the time check as if this schedule had fired (e.g. 0 22 * * 1-5)."
         required: false
         default: ""
 
@@ -48,21 +60,37 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.check.outputs.run }}
+      slot: ${{ steps.check.outputs.slot }}
     steps:
       - id: check
         env:
           CRON: ${{ github.event.schedule || inputs.cron }}
+          SLOT: ${{ inputs.slot }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -z "$CRON" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          read -r min hour _ <<< "$CRON"
+          if [ -z "$CRON" ] && [ -z "$SLOT" ]; then   # upload or manual run: always
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "slot=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           off=$(TZ=America/Los_Angeles date +%z)          # -0800 (PST) or -0700 (PDT)
-          shift_h=$(( 10#${off:1:2} ))                    # 8 or 7
-          [ "${off:0:1}" = "-" ] && shift_h=$(( -shift_h ))
-          pt=$(( (10#$hour + shift_h + 24) % 24 ))        # the cron's hour in Pacific time
-          if [ "$pt" = 6 ] || [ "$pt" = 14 ]; then run=true; else run=false; fi
-          echo "cron $CRON → $pt:$min Pacific (UTC$off): run=$run"
+          today=$(TZ=America/Los_Angeles date +%F)
+          slot="$SLOT"
+          if [ -n "$CRON" ]; then
+            read -r min hour _ <<< "$CRON"
+            shift_h=$(( 10#${off:1:2} ))                  # 8 or 7
+            [ "${off:0:1}" = "-" ] && shift_h=$(( -shift_h ))
+            pt=$(( (10#$hour + shift_h + 24) % 24 ))      # the cron's hour in Pacific time
+            case "$pt" in 6|7|8) slot=am ;; 14|15) slot=pm ;; *) slot="" ;; esac
+            echo "cron $CRON → $pt:$min Pacific (UTC$off)"
+          fi
+          case "$slot" in am|pm) ;; *) echo "not a report time: skip"
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "slot=" >> "$GITHUB_OUTPUT"; exit 0 ;; esac
+          sent=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/state/sent.txt?ref=main" 2>/dev/null || true)
+          if grep -qxF "$today $slot" <<< "$sent"; then run=false; else run=true; fi
+          echo "$today $slot: run=$run"
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "slot=$today $slot" >> "$GITHUB_OUTPUT"
 
   update:
     needs: when
@@ -115,10 +143,17 @@ jobs:
           python .tools/portfolio/vault.py pack "$PORTFOLIO_HOME" data --key "$key"
 
       - name: Save
+        env:
+          SLOT: ${{ needs.when.outputs.slot }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data inbox
+          if [ -n "$SLOT" ]; then                 # remember this email went out (keep ~2 months)
+            mkdir -p state
+            { tail -n 80 state/sent.txt 2>/dev/null || true; echo "$SLOT"; } > state/sent.new
+            mv state/sent.new state/sent.txt
+          fi
+          git add -A data inbox state
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -q -m "Daily update (encrypted)"
           for i in 1 2 3; do
