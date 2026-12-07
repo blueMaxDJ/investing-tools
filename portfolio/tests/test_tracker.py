@@ -429,9 +429,9 @@ def test_workflow_time_gate():
         return kv["run"], kv["slot"]
 
     want = {"-0800": {"25 14": "am", "25 15": "am", "25 16": "am",
-                      "0 22": "pm", "40 22": "pm", "0 23": "pm", "40 23": "pm"},
+                      "15 21": "pm", "55 21": "pm", "15 22": "pm", "55 22": "pm"},
             "-0700": {"25 13": "am", "25 14": "am", "25 15": "am",
-                      "0 21": "pm", "40 21": "pm", "0 22": "pm", "40 22": "pm"}}
+                      "15 20": "pm", "55 20": "pm", "15 21": "pm", "55 21": "pm"}}
     for off, slots in want.items():
         for cron in crons:
             hm = " ".join(cron.split()[:2])
@@ -442,7 +442,7 @@ def test_workflow_time_gate():
                 assert gate(off, cron, sent=f"2026-12-06 am\n2026-12-07 {slots[hm]}\n")[0] == "false"
             else:
                 assert run == "false", (off, cron)
-    assert gate("-0800", "0 22 * * 1-5", sent="2026-12-07 am\n") == ("true", "2026-12-07 pm")
+    assert gate("-0800", "15 21 * * 1-5", sent="2026-12-07 am\n") == ("true", "2026-12-07 pm")
     assert gate("-0800", slot="am") == ("true", "2026-12-07 am")         # backup trigger
     assert gate("-0800", slot="am", sent="2026-12-07 am")[0] == "false"
     assert gate("-0800") == ("true", "")                                   # upload / manual run

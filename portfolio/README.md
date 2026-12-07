@@ -163,9 +163,9 @@ How it works:
 - **Avoid duplicate messages:** turn off the local timer
   (`systemctl --user disable --now portfolio-update.timer`).
 - **GitHub's schedule is best-effort** (runs can start hours late or be skipped). The workflow
-  retries until 8:25 am / 3:40 pm and records sent emails in `state/sent.txt`, so each goes out once.
+  retries until 8:25 am / 2:55 pm and records sent emails in `state/sent.txt`, so each goes out once.
   For a backup from a computer that's usually on: `portfolio/schedule.sh install-backup YOU/portfolio-data`
-  (checks at 7:15 am and 2:45 pm Pacific and starts the job if that email hasn't gone out; by hand:
+  (checks at 7:15 am and 1:45 pm Pacific and starts the job if that email hasn't gone out; by hand:
   `tracker.py remote-kick --repo YOU/portfolio-data`).
 
 ## Privacy

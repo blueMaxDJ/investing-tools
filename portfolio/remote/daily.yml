@@ -12,9 +12,9 @@ name: Portfolio
 
 on:
   # Weekdays: the morning email at 6:25 am Pacific (before the open) and the
-  # afternoon one at 2:00 pm (after the close). GitHub starts scheduled runs late
+  # afternoon one at 1:15 pm (after the 1:00 pm close). GitHub starts scheduled runs late
   # or drops them when busy, so later attempts follow (morning until 8:25 am,
-  # afternoon until 3:40 pm); state/sent.txt records what went out, so each email
+  # afternoon until 2:55 pm); state/sent.txt records what went out, so each email
   # is sent once. GitHub cron is in UTC and ignores daylight saving: the "when"
   # job converts each time to Pacific (PST or PDT, whichever applies today).
   schedule:
@@ -22,12 +22,12 @@ on:
     - cron: "25 14 * * 1-5"      # 6:25 PST / 7:25 PDT
     - cron: "25 15 * * 1-5"      # 7:25 PST / 8:25 PDT
     - cron: "25 16 * * 1-5"      # 8:25 PST
-    - cron: "0 21 * * 1-5"       # 2:00 PDT
-    - cron: "40 21 * * 1-5"      # 2:40 PDT
-    - cron: "0 22 * * 1-5"       # 2:00 PST / 3:00 PDT
-    - cron: "40 22 * * 1-5"      # 2:40 PST / 3:40 PDT
-    - cron: "0 23 * * 1-5"       # 3:00 PST
-    - cron: "40 23 * * 1-5"      # 3:40 PST
+    - cron: "15 20 * * 1-5"      # 1:15 PDT
+    - cron: "55 20 * * 1-5"      # 1:55 PDT
+    - cron: "15 21 * * 1-5"      # 1:15 PST / 2:15 PDT
+    - cron: "55 21 * * 1-5"      # 1:55 PST / 2:55 PDT
+    - cron: "15 22 * * 1-5"      # 2:15 PST
+    - cron: "55 22 * * 1-5"      # 2:55 PST
   push:
     branches: [main]
     paths: ["inbox/**"]          # new holdings uploaded from the web page or remote-send
@@ -80,7 +80,7 @@ jobs:
             shift_h=$(( 10#${off:1:2} ))                  # 8 or 7
             [ "${off:0:1}" = "-" ] && shift_h=$(( -shift_h ))
             pt=$(( (10#$hour + shift_h + 24) % 24 ))      # the cron's hour in Pacific time
-            case "$pt" in 6|7|8) slot=am ;; 14|15) slot=pm ;; *) slot="" ;; esac
+            case "$pt" in 6|7|8) slot=am ;; 13|14) slot=pm ;; *) slot="" ;; esac
             echo "cron $CRON → $pt:$min Pacific (UTC$off)"
           fi
           case "$slot" in am|pm) ;; *) echo "not a report time: skip"

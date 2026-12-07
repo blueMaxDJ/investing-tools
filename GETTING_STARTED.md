@@ -60,7 +60,7 @@ flowchart LR
     ST["📄 <b>Your statements</b><br/>PDF · CSV · Excel"]
     ENC["💻 <b>Your computer or browser</b><br/>reads them locally<br/>🔒 encrypts the holdings"]
     REPO[("🔐 <b>Your PRIVATE repo</b><br/>holdings · history · reports<br/><i>every file encrypted</i>")]
-    JOB["⚙️ <b>GitHub Actions</b><br/>weekdays 6:25 am + 2:00 pm PT<br/>decrypt → today's prices →<br/>health check + recommendations<br/>+ top 5 news → encrypt again"]
+    JOB["⚙️ <b>GitHub Actions</b><br/>weekdays 6:25 am + 1:15 pm PT<br/>decrypt → today's prices →<br/>health check + recommendations<br/>+ top 5 news → encrypt again"]
     OUT["📧 <b>Email</b> / 📱 <b>Telegram</b><br/>summary + top news + dashboard"]
 
     ST -->|"never uploaded"| ENC
@@ -406,7 +406,7 @@ sequenceDiagram
     participant A as ⚙️ GitHub Actions
     participant Y as 📈 Yahoo Finance
     participant M as 📧 Email / 📱 Telegram
-    S->>A: weekday 6:25 am or 2:00 pm PT
+    S->>A: weekday 6:25 am or 1:15 pm PT
     A->>R: fetch encrypted data + new uploads
     A->>A: decrypt with DATA_KEY (in memory, on the runner)
     A->>Y: ticker symbols only
@@ -417,14 +417,14 @@ sequenceDiagram
     Note over A: the runner is wiped afterwards — logs show only file counts
 ```
 
-**🎉 You're done.** The report now arrives every weekday at **6:25 am and 2:00 pm Pacific**
+**🎉 You're done.** The report now arrives every weekday at **6:25 am and 1:15 pm Pacific**
 (9:25 am and 5:00 pm Eastern).
 
 **GitHub's schedule isn't guaranteed.** When GitHub is busy it starts scheduled runs late (sometimes
-by hours) or skips them. So the workflow tries again (morning until 8:25 am, afternoon until 3:40 pm)
+by hours) or skips them. So the workflow tries again (morning until 8:25 am, afternoon until 2:55 pm)
 and keeps a list of the emails already sent (`state/sent.txt`), so you never get one twice.
 
-**Recommended if you have a computer that's on most days:** a backup trigger. At 7:15 am and 2:45 pm
+**Recommended if you have a computer that's on most days:** a backup trigger. At 7:15 am and 1:45 pm
 Pacific on weekdays (or as soon as the computer wakes up) it checks whether that email went out, and
 if not, starts the job on GitHub:
 
@@ -609,7 +609,7 @@ already in `state/sent.txt` for today isn't sent again.
 **To change the times:**
 1. Change the `cron:` lines. Format: `minute hour * * 1-5`, in UTC, Monday–Friday. Example for
    7:00 am Pacific: `"0 15 * * 1-5"` (PST) and `"0 14 * * 1-5"` (PDT).
-2. In the `when` job, change the hours in `6|7|8` (morning) and `14|15` (afternoon).
+2. In the `when` job, change the hours in `6|7|8` (morning) and `13|14` (afternoon).
 3. To use another time zone, also change `America/Los_Angeles` (e.g. `America/New_York`).
 
 ### Update to a newer version of the code

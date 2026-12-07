@@ -10,7 +10,7 @@ This repository holds portfolio-tracker data for
 - `public_key.pem`: encrypts uploads. It is not secret, and it can't decrypt anything.
 - `state/sent.txt`: dates of the emails already sent (not encrypted; dates only), so the
   workflow's retries and the backup trigger never send an email twice.
-- `.github/workflows/daily.yml`: runs on weekdays at 6:25 am and 2:00 pm Pacific, with retries (before the US
+- `.github/workflows/daily.yml`: runs on weekdays at 6:25 am and 1:15 pm Pacific, with retries (before the US
   market opens and after it closes) and after each upload. It decrypts the data on GitHub's runner,
   re-prices the holdings, picks the top 5 news, sends your email or Telegram message, then encrypts
   the data and commits it. Logs show no balances, holdings or headlines.

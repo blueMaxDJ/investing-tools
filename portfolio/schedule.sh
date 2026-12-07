@@ -9,7 +9,7 @@
 #   portfolio/schedule.sh uninstall
 #
 # Private-repo mode (GitHub runs the job): a backup for GitHub's schedule, which
-# can start runs hours late or drop them. At 7:15 am and 2:45 pm Pacific on
+# can start runs hours late or drop them. At 7:15 am and 1:45 pm Pacific on
 # weekdays (or when the computer wakes up), start the GitHub job if that
 # morning's / afternoon's email hasn't gone out yet.
 #   portfolio/schedule.sh install-backup YOU/portfolio-data
@@ -72,11 +72,11 @@ ExecStart=$(command -v python3) $DIR/tracker.py remote-kick --repo $repo
 UNITEOF
     cat > "$UNIT/portfolio-kick.timer" <<UNITEOF
 [Unit]
-Description=Backup trigger for the portfolio emails (weekdays 7:15 am and 2:45 pm Pacific)
+Description=Backup trigger for the portfolio emails (weekdays 7:15 am and 1:45 pm Pacific)
 
 [Timer]
 OnCalendar=Mon..Fri *-*-* 07:15:00 America/Los_Angeles
-OnCalendar=Mon..Fri *-*-* 14:45:00 America/Los_Angeles
+OnCalendar=Mon..Fri *-*-* 13:45:00 America/Los_Angeles
 Persistent=true
 RandomizedDelaySec=60
 
