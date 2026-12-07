@@ -70,7 +70,7 @@ python portfolio/tracker.py notify-test      # send the latest report again
 3. Open your new bot in Telegram and press **Start**. The setup finds your chat ID by itself and
    sends a test message.
 
-Each weekday run then sends the summary, health checks, recommendations and top 5 news, plus the
+Each weekday run then sends the summary, health checks, recommendations, top 5 news and analyst targets, plus the
 interactive dashboard as a file. Telegram bot chats are not end-to-end encrypted.
 
 ## Daily email
@@ -81,7 +81,8 @@ python portfolio/tracker.py notify-test    # send the latest report again
 ```
 
 Every weekday run then emails a summary (total, today's change, accounts, health checks,
-recommendations, [top 5 news](#top-5-news-in-each-email)) with the interactive dashboard attached. Gmail and Google Workspace need an
+recommendations, [top 5 news](#top-5-news-in-each-email), [analyst price targets](#analyst-price-targets-in-each-email))
+with the interactive dashboard attached. Gmail and Google Workspace need an
 [app password](https://myaccount.google.com/apppasswords) (2-Step Verification must be on).
 The password is kept in `secrets/smtp_password` in the data folder (readable only by you), never
 in `config.yaml` or the repo. Outlook / Microsoft 365, iCloud, Yahoo and Fastmail work too.
@@ -109,6 +110,22 @@ Stories already sent are skipped, copies of the same story are merged, and each 
 story (two if slots are left over). If a slot type has nothing good, its slot goes to the best of the rest.
 Each story shows why it's there, e.g. *"Your AAPL: 12.0% of portfolio (8.0% direct, 4.0% via VTI)"* (made-up numbers).
 Set `news: 0` in `config.yaml` to turn it off, or another number to change the count.
+
+## Analyst price targets in each email
+
+For your 10 largest single stocks (funds have no targets), the email shows Wall Street's 12-month
+price targets next to today's price:
+
+- the lowest, median and highest target and the number of analysts, with a small bar: ● today's price, | the median;
+- how far the median is from today's price;
+- the **latest change**: which firm, its new target (and the previous one, or "kept") and **the date**.
+  Dates over 90 days old are shown in red. Yahoo's history isn't adjusted for stock splits, so older
+  targets are converted to today's shares ("split-adjusted").
+
+Targets come from Yahoo Finance (ticker symbols only). Read them as what the market expects, not as what a
+company is worth: they mostly follow the price and lean optimistic. For a value of your own, see
+[`valuation/`](../valuation/). Set `analysts: 0` in `config.yaml` to turn this off, or another number to
+change how many stocks are shown.
 
 ## Run it on GitHub instead (private repo, encrypted)
 
@@ -150,7 +167,7 @@ How it works:
 
 - Data lives in `~/.local/share/investing-tools/portfolio/` (or `$PORTFOLIO_HOME`), **outside the repo**, readable only by you. Statements themselves are not copied there, only the parsed holdings.
 - The only network calls go to Yahoo Finance, and they send **ticker symbols only** (plus fixed
-  phrases like "stock market" for the news search).
+  phrases like "stock market" for the news search). News and analyst targets use the same ticker symbols.
 - The dashboard is a single local HTML file that loads nothing from the internet.
 - Notifications send a short summary (totals, moves, warnings, news headlines) to the service you configure, and only when you configure one.
 

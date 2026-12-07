@@ -331,6 +331,13 @@ def summary_text(rep) -> str:
     if P.get("accounts"):
         L.append(f"📋 Plan: sell {_m(P['sell_total'])}, buy {_m(P['buy_total'])} across "
                  f"{len(P['accounts'])} account(s); est. taxable gain {_m(P['est_gain'])}")
+    if rep.get("analysts"):
+        L.append("🎯 Analyst targets (12 months):")
+        for t in rep["analysts"]:
+            x = t.get("latest")
+            L.append(f"  • {t['symbol']} ${t['price']:,.2f}: low ${t['low']:,.0f} · median ${t['median']:,.0f} · "
+                     f"high ${t['high']:,.0f} ({t['analysts']} analysts, {t['upside']:+.0%} to median)"
+                     + (f"; latest {x['firm']} ${x['target']:,.0f} on {x['date']}" if x else ""))
     if rep.get("news"):
         L.append("📰 Top news:")
         L += [f"  • {n['title']} ({n['publisher']}) [{n['why']}]\n    {n['link']}" for n in rep["news"]]

@@ -131,6 +131,15 @@ def telegram_html(rep: dict) -> str:
             f"• <a href=\"{e(n['link'], quote=True)}\">{e(n['title'])}</a> <i>{e(n['publisher'])}"
             f" · {e(n['why'])}</i>" for n in rep["news"]))
 
+    if rep.get("analysts"):
+        rows = ["<b>🎯 Analyst targets</b> <i>(12 months; low · median · high)</i>"]
+        for t in rep["analysts"]:
+            x = t.get("latest")
+            rows.append(f"• <code>{e(t['symbol'])}</code> ${t['price']:,.2f} → ${t['low']:,.0f} · "
+                        f"<b>${t['median']:,.0f}</b> · ${t['high']:,.0f} ({t['upside']:+.0%}, {t['analysts']})"
+                        + (f"\n   <i>latest: {e(x['firm'])} ${x['target']:,.0f} · {_d(x['date'])}</i>" if x else ""))
+        blocks.append("\n".join(rows))
+
     blocks.append("<b>Accounts</b>\n" + "\n".join(
         f"• {e(a['name'])}: {_m(a['value'])} ({_sgn(a['day_change'])})" for a in rep["accounts"]))
 
@@ -174,9 +183,35 @@ def subject(rep: dict) -> str:
             f"health {rep['score']}/100 · {d}")
 
 
+STALE_DAYS = 90                       # analyst target changes older than this are flagged
 UP, DOWN, MUTED, BORDER = "#1a7f37", "#c62828", "#5d6672", "#e0e3e8"
 DOT = {"alert": "#c62828", "warn": "#a46a00", "tip": "#2f5fd0", "ok": "#1a7f37"}
 TYPE = {"taxable": "Taxable", "tax_deferred": "Tax-deferred", "roth": "Roth", "hsa": "HSA"}
+
+
+def _d(iso: str) -> str:
+    return date.fromisoformat(iso).strftime("%b %-d, %Y")
+
+
+def _bar(t: dict) -> str:
+    """Email-safe range bar (a table): low → high, ● at the price, | at the median."""
+    lo, hi = min(t["low"], t["price"]), max(t["high"], t["price"])
+    if hi <= lo:
+        return ""
+    pos = lambda v: int(round(100 * (v - lo) / (hi - lo)))          # noqa: E731
+    p, m = pos(t["price"]), pos(t["median"])
+    marks = sorted([(p, "●", "#1b1f24"), (m, "|", MUTED)])
+    cells, at = [], 0
+    for x, ch, c in marks:
+        w = max(x - at, 0)
+        if w:
+            cells.append(f"<td style='width:{w}%;border-bottom:2px solid {BORDER}'></td>")
+        cells.append(f"<td style='width:1px;color:{c};font-size:11px;line-height:10px;padding:0'>{ch}</td>")
+        at = x
+    if at < 100:
+        cells.append(f"<td style='width:{100 - at}%;border-bottom:2px solid {BORDER}'></td>")
+    return ("<table style='border-collapse:collapse;width:150px;margin-top:3px'><tr>" + "".join(cells)
+            + "</tr></table>")
 
 
 def email_html(rep: dict) -> str:
@@ -220,6 +255,34 @@ color:#1b1f24;font-size:14px;line-height:1.45;max-width:720px">
                            f"style='color:#1b1f24;font-weight:600;text-decoration:none'>{e(n['title'])}</a>"
                            f"<div style='color:{MUTED};font-size:12.5px'>{e(n['publisher'])} · {t} · "
                            f"{e(n['why'])}</div></div>")
+
+    # analyst targets
+    if rep.get("analysts"):
+        out.append(f"<h2 style='{h2}'>Analyst price targets</h2><div style='color:{MUTED};font-size:12.5px;"
+                   f"margin-bottom:6px'>Wall Street's 12-month targets for your largest stocks. The bar runs from the "
+                   f"lowest to the highest target; ● is today's price, | the median.</div>"
+                   f"<table style='border-collapse:collapse;width:100%'><tr><th style='{th}'>Stock</th>"
+                   f"<th style='{thn}'>Price</th><th style='{th}'>Low · median · high</th>"
+                   f"<th style='{thn}'>To median</th><th style='{th}'>Latest change</th></tr>")
+        for t in rep["analysts"]:
+            x = t.get("latest")
+            old = x and (date.fromisoformat(rep["day"]) - date.fromisoformat(x["date"])).days > STALE_DAYS
+            latest = (f"{e(x['firm'])} <b>${x['target']:,.0f}</b>"
+                      + (f" <span style='color:{MUTED}'>(kept)</span>" if x.get("kept") else
+                         f" <span style='color:{MUTED}'>(was ${x['prior']:,.0f})</span>" if x.get("prior") else "")
+                      + (f" <span style='color:{MUTED}'>split-adjusted</span>" if x.get("split_adjusted") else "")
+                      + f"<br><span style='color:{DOWN if old else MUTED}'>{_d(x['date'])}"
+                      + (f" · over {STALE_DAYS} days ago" if old else "") + "</span>") if x else "—"
+            out.append(f"<tr><td style='{td}font-weight:600'>{e(t['symbol'])}<div style='color:{MUTED};"
+                       f"font-size:11.5px;font-weight:normal'>{t['analysts']} analysts</div></td>"
+                       f"<td style='{tdn}'>${t['price']:,.2f}</td>"
+                       f"<td style='{td}font-size:12.5px;white-space:nowrap'>${t['low']:,.0f} · <b>${t['median']:,.0f}</b>"
+                       f" · ${t['high']:,.0f}{_bar(t)}</td>"
+                       f"<td style='{tdn}color:{col(t['upside'])}'>{t['upside']:+.0%}</td>"
+                       f"<td style='{td}font-size:12px'>{latest}</td></tr>")
+        out.append(f"</table><div style='color:{MUTED};font-size:12px;margin-top:6px'>Targets mostly follow the "
+                   f"price and lean optimistic: they show what the market expects, not what a company is worth."
+                   f"</div>")
 
     # accounts
     out.append(f"<h2 style='{h2}'>Accounts</h2><table style='border-collapse:collapse;width:100%'>"

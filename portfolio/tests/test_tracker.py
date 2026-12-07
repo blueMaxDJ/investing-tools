@@ -425,6 +425,41 @@ def test_workflow_time_gate():
             assert out.read_text().strip() == f"run={expect}", (off, cron, r.stdout, r.stderr)
 
 
+def test_analyst_targets():
+    import analysts
+    import health
+    import notify
+    pos = [{"symbol": "AAA", "priced": "market", "value_now": 5000, "price_now": 100.0},
+           {"symbol": "AAA", "priced": "market", "value_now": 7000, "price_now": 100.0},   # 2nd account
+           {"symbol": "BBB", "priced": "market", "value_now": 9000, "price_now": 50.0},
+           {"symbol": "VTI", "priced": "market", "value_now": 90000, "price_now": 300.0},  # a fund
+           {"symbol": "NOT", "priced": "market", "value_now": 100, "price_now": 10.0}]
+    info = {"AAA": {"quoteType": "EQUITY"}, "BBB": {"quoteType": "EQUITY"},
+            "VTI": {"quoteType": "ETF"}, "NOT": {"quoteType": "EQUITY"}}
+    rows = [{"firm": "New Firm", "target": 0.0, "prior": 0.0, "date": "2026-11-25"},   # no target
+            {"firm": "Firm A", "target": 960.0, "prior": 960.0, "date": "2026-11-10"},  # before 8:1 split
+            {"firm": "Firm B", "target": 110.0, "prior": 100.0, "date": "2026-11-01"}]
+    x = analysts.latest_change(rows, {"2026-11-20": 8.0}, 90, 140)
+    assert x["firm"] == "Firm A" and x["target"] == 120.0 and x["split_adjusted"] and x["kept"]
+    x = analysts.latest_change(rows, {}, 90, 140)                      # unadjusted 960: bad data
+    assert x["firm"] == "Firm B" and x["prior"] == 100.0 and not x["kept"]
+    fake = {"AAA": {"low": 90.0, "median": 120.0, "high": 140.0, "analysts": 30,
+                    "latest": {"firm": "Firm A", "target": 120.0, "prior": 120.0, "date": "2026-08-01",
+                               "kept": True}},
+            "BBB": {"low": 55.0, "median": 60.0, "high": 70.0, "analysts": 5, "latest": None}}
+    out = analysts.targets(pos, info, n=2, fetch=lambda s: fake.get(s))
+    assert [t["symbol"] for t in out] == ["AAA", "BBB"]              # funds out; top 2 by value (12k, 9k)
+    assert abs(out[0]["upside"] - 0.20) < 1e-9 and out[1]["where"] == "below the lowest target"
+    assert analysts.targets(pos, info) == []                          # offline: no network in tests
+    rep = tracker.update(notify=False, prices=fake_prices(["AAPL", "VOO", "VTI", "VXUS", "SPY"]))
+    assert "analysts" not in rep                                      # only fetched when sending
+    rep = dict(rep, day="2026-12-04", analysts=out)
+    h = notify.email_html(rep)
+    assert "Analyst price targets" in h and "$120" in h and "(kept)" in h and "Aug 1, 2026" in h
+    assert "over 90 days ago" in h                                    # stale latest change flagged
+    assert "AAA" in notify.telegram_html(rep) and "Analyst targets" in health.summary_text(rep)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

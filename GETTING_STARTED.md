@@ -276,7 +276,9 @@ statements).
 
 Each message has your total and today's change, accounts, health checks, recommendations, and
 the **top 5 finance news** for your portfolio: 2 about companies you own, 2 about the whole market,
-1 new idea ([how they're picked](portfolio/README.md#top-5-news-in-each-email)).
+1 new idea ([how they're picked](portfolio/README.md#top-5-news-in-each-email)), and **analyst price
+targets** for your largest stocks: the low / median / high target vs today's price, and which firm last
+changed its target and when ([details](portfolio/README.md#analyst-price-targets-in-each-email)).
 
 Choose **one**. Either way, the setup sends a test message, and you shouldn't continue until it
 arrives.

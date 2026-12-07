@@ -73,6 +73,9 @@ notify: {}
 
 # Top finance news in the daily email (0 = off)
 news: 5
+
+# Analyst price targets for your largest single stocks in the daily email (0 = off)
+analysts: 10
 """
 
 ACCOUNT_TYPES = ("taxable", "tax_deferred", "roth", "hsa")
@@ -405,6 +408,13 @@ def update(notify: bool = True, prices: pd.DataFrame | None = None,
             rep["news"] = news.top_news(positions, info, HOME / "cache", int(n_news))
         except Exception as e:                   # noqa: BLE001  news must never stop the email
             print(f"news: skipped ({type(e).__name__})")
+    n_an = cfg.get("analysts", 10)               # config.yaml: `analysts: 0` turns it off
+    if notify and n_an:
+        import analysts
+        try:
+            rep["analysts"] = analysts.targets(positions, info, int(n_an))
+        except Exception as e:                   # noqa: BLE001
+            print(f"analysts: skipped ({type(e).__name__})")
     DASHBOARD.write_text(dashboard.render(rep, hist))
     os.chmod(DASHBOARD, 0o600)
     _write_json(HOME / "reports" / f"{day}.json", rep)
