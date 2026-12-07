@@ -72,6 +72,7 @@ jobs:
         run: |
           python strategy/tests/test_rebalance.py
           python portfolio/tests/test_tracker.py
+          python valuation/tests/test_value.py
 
       - name: Build site
         run: web/build.sh

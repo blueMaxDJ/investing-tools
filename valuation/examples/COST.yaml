@@ -1,0 +1,40 @@
+# Example valuation story: Costco. Illustrative numbers for learning the method,
+# not a recommendation. Copy it to start your own:
+#   python valuation/value.py run valuation/examples/COST.yaml
+ticker: COST
+updated: 2026-12-06
+industry: Retail (General)
+
+story: |
+  Costco is a membership club that happens to sell groceries. It prices goods
+  close to cost and earns most of its profit from membership fees, which members
+  renew more than 90% of the time. It grows by opening about 25-30 warehouses a
+  year (more of them abroad), selling more per warehouse, and slowly growing
+  online. Margins stay thin on purpose: low prices are the reason members pay
+  the fee, so Costco won't raise them much even if it could.
+
+  Possible? Yes. Plausible? Yes: it has done exactly this for 40 years.
+  Probable? Growth near 7-8% a year is the track record; the open question is
+  whether the price already assumes much more than that.
+
+breaks_if:
+  - membership renewal rate drops below 88%
+  - operating margin above 5% (prices rising = the deal for members getting worse) or below 3%
+  - comparable sales growth under 3% for a full year
+
+# growth: revenue growth per year, years 1-5. target_margin: pre-tax operating
+# margin. sales_to_capital: $ of new revenue per $1 reinvested.
+scenarios:
+  pessimistic: {growth: 0.05,  target_margin: 0.035, sales_to_capital: 5.0}
+  base:        {growth: 0.075, target_margin: 0.040, sales_to_capital: 6.0}
+  optimistic:  {growth: 0.10,  target_margin: 0.045, sales_to_capital: 7.0}
+
+shared:
+  years_to_target: 5
+  cost_of_capital: null
+  beta: null
+  terminal_growth: null
+  terminal_roic: null
+  tax_rate: null
+  failure_prob: 0.0
+  failure_proceeds: 0.5

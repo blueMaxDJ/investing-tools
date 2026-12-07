@@ -7,6 +7,7 @@ Personal-finance tools that run **entirely on your own computer**. Your statemen
 | [`magic_formula/`](magic_formula/) | Screener for Joel Greenblatt's *Magic Formula* (high return on capital + high earnings yield) across ~3,000 US stocks |
 | [`strategy/`](strategy/) | A maths-first investment strategy ([`quant_strategy_plan.md`](strategy/quant_strategy_plan.md)) and `rebalance.py`, which reads your brokerage statements (CSV / Excel / PDF) and builds a tax-aware plan to align your portfolio with it |
 | [`portfolio/`](portfolio/) | Tracker for all your accounts (401k, IRA, Roth, brokerage): sync statements, re-price daily, health check, local dashboard, optional daily Telegram/email with the top 5 news for your holdings, also run from a private encrypted GitHub repo ([getting started guide](GETTING_STARTED.md)) |
+| [`valuation/`](valuation/) | Story-driven valuation in the style of Aswath Damodaran: write a company's story, turn it into pessimistic / base / optimistic numbers, and get a value range per share vs today's price, checked against Damodaran's industry data |
 | [`options/`](options/) | Plain-English guides: [how option strategies work](options/options_strategies.md) and [a framework for covered calls and cash-secured puts](options/options_framework.md) |
 
 **Want the daily report for your own accounts? Start with the [Getting Started guide](GETTING_STARTED.md).**
@@ -51,6 +52,7 @@ python3 -m http.server -d _site 8000      # open http://localhost:8000
 - `rebalance.py` reads statements locally and writes reports to `strategy/output/`, which is git-ignored.
 - The website is static (GitHub Pages). Statements are read inside your browser tab and discarded after each run. Only your edited target settings are remembered, in your own browser.
 - Network calls: the screener downloads public market data from Yahoo Finance and (optionally) SEC EDGAR. `rebalance.py` only goes online with `--refresh-prices` / `--lookup`, and then sends **ticker symbols only**.
+- `valuation/value.py` sends the ticker to Yahoo Finance and downloads Damodaran's public data files. Your stories stay in `~/.local/share/investing-tools/valuations/`, outside the repo.
 - SEC EDGAR asks for a contact address. Set your own with `export SEC_CONTACT="you@example.com"`. Nothing is hard-coded.
 
 ## Disclaimer
