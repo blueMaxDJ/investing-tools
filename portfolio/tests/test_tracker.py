@@ -402,6 +402,29 @@ def test_news_ranking():
     assert "Top news" in html_ and "https://x/a4" in html_ and "New ideas" in html_
 
 
+def test_workflow_time_gate():
+    """The "when" job keeps only the cron that is 6:25 am / 2:00 pm in Pacific time."""
+    import re
+    import subprocess
+    wf = (HERE.parent / "remote" / "daily.yml").read_text()
+    body = re.search(r"CRON: \$\{\{ github.event.schedule \|\| inputs.cron \}\}\n        run: \|\n(.*?)\n\n", wf, re.S).group(1)
+    script = "\n".join(line[10:] for line in body.splitlines())
+    crons = re.findall(r'cron: "([^"]+)"', wf)
+    d = Path(tempfile.mkdtemp())
+    for off, want in (("-0800", {"25 14 * * 1-5", "0 22 * * 1-5"}),
+                      ("-0700", {"25 13 * * 1-5", "0 21 * * 1-5"})):
+        (d / "date").write_text(f"#!/bin/sh\necho {off}\n")
+        (d / "date").chmod(0o755)
+        for cron in crons + [""]:
+            out = d / "out"
+            out.write_text("")
+            r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                               env={"PATH": f"{d}:/usr/bin:/bin", "CRON": cron, "GITHUB_OUTPUT": str(out)})
+            assert r.returncode == 0, r.stderr
+            expect = "true" if (cron in want or not cron) else "false"
+            assert out.read_text().strip() == f"run={expect}", (off, cron, r.stdout, r.stderr)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

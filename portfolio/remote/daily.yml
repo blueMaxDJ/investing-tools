@@ -24,6 +24,11 @@ on:
     branches: [main]
     paths: ["inbox/**"]          # new holdings uploaded from the web page or remote-send
   workflow_dispatch:
+    inputs:
+      cron:
+        description: "Test the time check as if this schedule had fired (e.g. 0 22 * * 1-5). Empty = just run."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -46,14 +51,17 @@ jobs:
     steps:
       - id: check
         env:
-          CRON: ${{ github.event.schedule }}
+          CRON: ${{ github.event.schedule || inputs.cron }}
         run: |
+          set -euo pipefail
           if [ -z "$CRON" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           read -r min hour _ <<< "$CRON"
           off=$(TZ=America/Los_Angeles date +%z)          # -0800 (PST) or -0700 (PDT)
-          local=$(( (10#$hour + 10#${off:0:3} + 24) % 24 ))
-          if [ "$local" = 6 ] || [ "$local" = 14 ]; then run=true; else run=false; fi
-          echo "cron $CRON → $local:$min Pacific (UTC$off): run=$run"
+          shift_h=$(( 10#${off:1:2} ))                    # 8 or 7
+          [ "${off:0:1}" = "-" ] && shift_h=$(( -shift_h ))
+          pt=$(( (10#$hour + shift_h + 24) % 24 ))        # the cron's hour in Pacific time
+          if [ "$pt" = 6 ] || [ "$pt" = 14 ]; then run=true; else run=false; fi
+          echo "cron $CRON → $pt:$min Pacific (UTC$off): run=$run"
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   update:
