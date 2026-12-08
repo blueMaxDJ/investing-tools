@@ -497,9 +497,10 @@ def test_remote_kick():
     try:
         assert tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 7, 15, tzinfo=LA)).endswith("already sent")
         assert not [c for c in calls if c[0] == "workflow"]
-        assert "started" in tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 14, 45, tzinfo=LA))
+        assert "started" in tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 13, 45, tzinfo=LA))
         assert calls[-1] == ("workflow", "run", "daily.yml", "-R", "me/d", "-f", "slot=pm")
         assert "nothing" in tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 12, 0, tzinfo=LA))
+        assert "nothing" in tracker.remote_kick("me/d", now=datetime(2026, 12, 7, 13, 10, tzinfo=LA))
         assert "weekend" in tracker.remote_kick("me/d", now=datetime(2026, 12, 5, 7, 15, tzinfo=LA))
     finally:
         tracker._gh = real

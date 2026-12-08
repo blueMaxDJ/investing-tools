@@ -768,7 +768,7 @@ def remote_kick(repo: str, slot: str | None = None, now: datetime | None = None)
     now = now or datetime.now(ZoneInfo("America/Los_Angeles"))
     if now.weekday() >= 5 and not slot:
         return "weekend: nothing to do"
-    slot = slot or ("am" if now.hour < 12 else "pm" if now.hour >= 14 else "")
+    slot = slot or ("am" if now.hour < 12 else "pm" if (now.hour, now.minute) >= (13, 15) else "")
     if not slot:
         return "between the two emails: nothing to do"
     key = f"{now.date().isoformat()} {slot}"

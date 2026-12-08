@@ -65,10 +65,14 @@ UNITEOF
 Description=Portfolio: start the GitHub job if today's email hasn't gone out
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=$(command -v python3) $DIR/tracker.py remote-kick --repo $repo
+# right after the computer wakes up the network may not be back yet: try again
+Restart=on-failure
+RestartSec=90
 UNITEOF
     cat > "$UNIT/portfolio-kick.timer" <<UNITEOF
 [Unit]
